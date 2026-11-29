@@ -7,7 +7,7 @@ from decimal import Decimal
 from .contract import ADM_LIST_FIELDS, ARC_MEMO, CURRENCIES, GDS_PNR_ROLE_LABEL, LINE_FIELDS, MONEY, VERSION, display_fields, virtual_ticket_text
 from .table_sources import bind_sources
 
-VALIDATION_VERSION = "adm-validation/2.9"
+VALIDATION_VERSION = "adm-validation/2.10"
 REMOVED = {"/adm/issuer", "/adm/supplierName", "/adm/airline"}
 CELL_GAP = r"[^\S\r\n]+"
 AMOUNT_CELL = MONEY.pattern.removesuffix(r"\Z")
@@ -476,6 +476,33 @@ def related_documents(segments):
     return items
 
 
+def bind_related_ticket_evidence(lines, evidence, documents, sources, changes):
+    # A document-level number cannot prove ownership of a transaction row.
+    if not isinstance(lines, list) or len(lines) != 1 or not isinstance(lines[0], dict) or len(documents) != 1:
+        return
+    line, document = lines[0], documents[0]
+    identity_fields = {"lineId", "ticketNumber", "ticketType", "amountPurpose"}
+    if (line.get("ticketNumber") != document["number"] or line.get("ticketType") != document["ticketType"]
+            or line.get("amountPurpose") not in (None, "other")
+            or any(value not in (None, "", []) for key, value in line.items() if key not in identity_fields)):
+        return
+
+    path = "/lines/0/ticketNumber"
+    citations = [item for item in evidence if isinstance(item, dict) and item.get("path") == path]
+    if len(citations) != 1 or citations[0].get("segmentId") != document["segmentId"]:
+        return
+    citation = citations[0]
+    quote = citation.get("quote")
+    # Replace only an existing label-only citation in the same source segment.
+    if (not isinstance(quote, str) or not re.search(r"\bRelated\s+Document\s+Numbers?\b", quote, re.I)
+            or re.search(r"(?<!\d)[0-9]{3}[-\s]?[0-9]{10}(?!\d)", quote)
+            or normal(quote) not in normal(sources[document["segmentId"]]["text"])):
+        return
+    citation["quote"] = document["quote"]
+    changes.append({"code": "RELATED_TICKET_EVIDENCE_REBOUND", "path": path, "segmentId": document["segmentId"],
+                    "message": "单条仅关联明细的票号与同段唯一明确关联单据号一致，补绑含号码的原文"})
+
+
 def prepare(candidate, segments):
     result, changes = copy.deepcopy(candidate), []
     if not isinstance(result, dict):
@@ -550,6 +577,7 @@ def prepare(candidate, segments):
     documents = related_documents(segments)
     numbers = {item["number"] for item in documents}
     lines = result.get("lines")
+    bind_related_ticket_evidence(lines, kept, documents, sources, changes)
     omit_unsupported_actions(lines, kept, sources, changes)
     if row and lines == [] and documents and all(sources[item["segmentId"]].get("fileId") == row[0].get("fileId") for item in documents):
         for number in dict.fromkeys(item["number"] for item in documents):

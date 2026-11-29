@@ -1,10 +1,46 @@
 import unittest
 
-from data_report_api.services.adm_parsing.contract import template, validate
+from data_report_api.services.adm_parsing.contract import LINE_FIELDS, template, validate
 from data_report_api.services.adm_parsing.recheck import prepare
 
 
 class AdmExtractedFieldsTest(unittest.TestCase):
+    def test_related_ticket_evidence_rebind_requires_unambiguous_ownership(self):
+        number = "1234567890123"
+        label_only = "Related Document Number\nRTDN Issue Date"
+        segment = {"id": "page", "text": f"{number}\n{label_only}"}
+        path = "/lines/0/ticketNumber"
+
+        def line(ticket, **fields):
+            return dict(dict.fromkeys(LINE_FIELDS), lineId="L1", ticketNumber=ticket,
+                        ticketType="unknown", amountPurpose="other", pnrs=[], airlinePnrs=[], gdsPnrs=[], **fields)
+
+        for case, lines, segments, can_rebind in (
+            ("single related number", [line(number)], [segment], True),
+            ("wrong ticket", [line("1234567890124")], [segment], False),
+            ("multiple details", [line(number), line(None)], [segment], False),
+            ("transaction ownership unproven", [line(number, pcc="OFF1")], [segment], False),
+            ("source segment differs", [line(number)], [
+                {"id": "page", "text": label_only},
+                {"id": "other", "text": f"{number}\n{label_only}"},
+            ], False),
+            ("multiple possible source locations", [line(number)], [segment, dict(segment, id="other")], False),
+        ):
+            with self.subTest(case=case):
+                candidate = template()
+                candidate["lines"] = lines
+                candidate["evidence"] = [{"path": path, "segmentId": "page", "quote": label_only}]
+                result, adjustments = prepare(candidate, segments)
+                errors = {(issue["code"], issue["path"]) for issue in validate(result, segments)}
+
+                self.assertEqual(candidate["evidence"][0]["quote"], label_only)
+                self.assertEqual(result["lines"], lines)
+                self.assertEqual(result["evidence"][0]["quote"],
+                                 f"{number}\nRelated Document Number" if can_rebind else label_only)
+                self.assertEqual(("TRANSACTION_EVIDENCE", path) not in errors, can_rebind)
+                self.assertEqual(any(item["code"] == "RELATED_TICKET_EVIDENCE_REBOUND" for item in adjustments),
+                                 can_rebind)
+
     def test_fields_survive_missing_formal_amount_and_unrelated_quote(self):
         segments = [{"id": "page", "text": "Reference ABC-123\nTax subtotal HKD 35"}]
         candidate = template()
