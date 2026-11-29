@@ -1,9 +1,9 @@
 <template>
   <section aria-label="解析来件核对">
     <p><b>解析原件：</b><span v-for="file in source.files" :key="file.id" style="margin-right:12px">{{ file.name }}</span></p>
-    <p>正式金额 {{ source.candidate?.adm.amount }} {{ source.candidate?.adm.currency }}；开具日期 {{ source.candidate?.adm.issuedDate || '未提供' }}；Airline Code {{ source.candidate?.adm.airlineCode || '未提供' }}</p>
-    <p>报表日期 {{ source.candidate?.adm.reportingDate || '未提供' }}；原件截止日期 {{ source.candidate?.adm.dueDate || '未提供' }}。台账处理截止时间请按业务要求填写。</p>
-    <p>{{ source.candidate?.adm.reason }}</p>
+    <p>正式金额 {{ source.candidate?.adm?.amount }} {{ source.candidate?.adm?.currency }}；开具日期 {{ source.candidate?.adm?.issuedDate || '未提供' }}；Airline Code {{ source.candidate?.adm?.airlineCode || '未提供' }}</p>
+    <p>报表日期 {{ source.candidate?.adm?.reportingDate || '未提供' }}；原件截止日期 {{ source.candidate?.adm?.dueDate || '未提供' }}。台账处理截止时间请按业务要求填写。</p>
+    <p>{{ source.candidate?.adm?.reason }}</p>
     <a-alert v-for="issue in source.issues || []" :key="`${issue.path}-${issue.code}`" :type="issue.level === 'error' ? 'error' : 'warning'" :message="`${issue.path}：${issue.message}`" style="margin:6px 0" />
     <div style="overflow-x:auto;max-height:280px">
       <table class="ant-table" style="width:100%;white-space:normal">

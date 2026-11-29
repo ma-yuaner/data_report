@@ -419,9 +419,11 @@ class ParsingService:
             advance("VALIDATING")
             self._evaluate(task)
             task["state"] = "FAILED" if any(i["level"] == "error" for i in task["issues"]) else "SUCCEEDED"
-            task["error"] = {"code": "PARSE_VALIDATION_FAILED", "message": "返回字段未通过校验，请查看明细后重试"} if task["state"] == "FAILED" else None
+            task["error"] = {"code": "PARSE_VALIDATION_FAILED", "message": "已保留提取结果，请核对待确认字段"} if task["state"] == "FAILED" else None
         except AdmError as error:
             task.update(state="FAILED", error={"code": error.code, "message": error.message})
+            if error.code == "PARSE_AI_SCHEMA" and model.extracted_fields:
+                task["candidate"] = {"extractedFields": model.extracted_fields}
         except Exception:
             task.update(state="FAILED", error={"code": "PARSE_INTERNAL", "message": "解析处理失败，请检查材料或联系管理员"})
             logging.error("ADM parsing task failed; no document content logged")
@@ -511,7 +513,8 @@ class ParsingService:
             raise AdmError("任务尚在处理，请等待完成后重新校验", 409, "PARSE_BUSY")
         if task.get("intakeBlock") or task.get("supplementPending") or task.get("review"):
             raise AdmError("当前来件状态不能重新校验旧解析结果", 409, "PARSE_NOT_READY")
-        if not isinstance(task.get("candidate"), dict) or not task.get("segments"):
+        if (not isinstance(task.get("candidate"), dict) or not task.get("segments")
+                or (task.get("error") or {}).get("code") == "PARSE_AI_SCHEMA"):
             raise AdmError("没有已保存的模型结果及原文，无法重新校验", 422, "PARSE_NO_CANDIDATE")
         task.setdefault("revalidationHistory", []).append({"at": stamp(), "actorId": str(user["id"]), "version": version, "candidate": copy.deepcopy(task["candidate"]), "issues": copy.deepcopy(task["issues"]), "state": task["state"], "validationVersion": task.get("validationVersion")})
         task.setdefault("finishedAt", task["updatedAt"])

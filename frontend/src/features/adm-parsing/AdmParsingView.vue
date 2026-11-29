@@ -86,7 +86,7 @@
             >重试保存</a-button
           >
           <a-button
-            v-else-if="selected.candidate && !selected.registration && !selected.intakeBlock && !selected.supplementPending && !selected.review"
+            v-else-if="selected.candidate?.adm && !selected.registration && !selected.intakeBlock && !selected.supplementPending && !selected.review"
             type="primary"
             :loading="acting"
             :disabled="!status?.canUpload || busy"
@@ -115,7 +115,7 @@
             >解析耗时 {{ selected.elapsedSeconds }} 秒</span
           >
           <details
-            v-if="selected.candidate && !selected.registration && !selected.intakeBlock && !selected.supplementPending && !selected.review && !busy && selected.saveStatus !== 'FAILED'"
+            v-if="selected.candidate?.adm && !selected.registration && !selected.intakeBlock && !selected.supplementPending && !selected.review && !busy && selected.saveStatus !== 'FAILED'"
             class="parsing-extra-actions"
           >
             <summary>其他操作</summary>
@@ -147,7 +147,7 @@
           <a-alert v-else-if="selected.supplementPending" type="warning" show-icon message="已补件，待重新解析。旧解析结果仅供查阅。" />
           <a-alert v-else-if="selected.review && !selected.registration" type="success" show-icon :message="'已核对 · 待登记 ' + selected.review.at" />
           <a-alert
-            v-else-if="selected.candidate && !selected.registration && !busy && selected.saveStatus === 'SAVED'"
+            v-else-if="selected.candidate?.adm && !selected.registration && !busy && selected.saveStatus === 'SAVED'"
             type="info"
             show-icon
             :message="selected.isUploader ? '请对照原文核对关键字段，确认后进入待登记。' : '待上传人核对原文并确认，确认后进入待登记。'"
@@ -157,11 +157,10 @@
             </template>
           </a-alert>
           <a-alert
-            v-if="selected.error && !selected.candidate"
+            v-if="selected.error && !selected.candidate?.adm"
             type="error"
             show-icon
             :message="selected.error.message"
-            :description="selected.error.code"
           />
           <a-alert
             v-if="selected.saveStatus === 'FAILED'"
@@ -198,7 +197,7 @@
           <a-tabs v-model:active-key="tab">
             <a-tab-pane key="issues" :tab="issueTabLabel">
               <a-alert
-                v-if="selected.candidate && !busy"
+                v-if="selected.candidate?.adm && !busy"
                 :type="errorIssues.length ? 'warning' : 'success'"
                 show-icon
                 :message="errorIssues.length ? '校验未通过' : '字段和来源校验通过'"
@@ -214,63 +213,39 @@
                   <button class="parsing-source" @click="locate(issueTarget(issue))">查看原文 →</button>
                 </div>
                 <p>{{ issue.message }}</p>
-                <small>{{ issue.path }} · {{ issue.code }}</small>
               </article>
               <p v-if="!reviewIssues.length && !selected.candidate">暂无校验问题。</p>
+              <p v-if="selected.candidate">
+                系统航司：{{ selected.airlineMatch?.status === 'MATCHED'
+                  ? selected.airlineMatch.name + '（' + selected.airlineMatch.code + '）'
+                  : airlineStatus(selected.airlineMatch?.status) }}
+              </p>
               <details v-if="selected.adjustments?.length">
                 <summary>来源兼容处理记录</summary>
-                <p v-for="(item, i) in selected.adjustments" :key="i">{{ item.path }}：{{ item.message }}</p>
+                <p v-for="(item, i) in selected.adjustments" :key="i">{{ item.message }}</p>
               </details>
             </a-tab-pane>
             <a-tab-pane key="fields" tab="提取字段">
-              <p v-if="!selected.candidate" class="parsing-muted">
-                尚无模型字段结果。原件、读取内容和失败原因仍会保留。
-              </p>
-              <template v-if="selected.candidate"
-                ><button
-                  v-for="field in fields"
-                  :key="field.key"
-                  class="parsing-field"
-                  :class="{ 'parsing-field-error': errorIssues.some((issue) => issue.path === `/adm/${field.key}`) }"
-                  :disabled="selected.candidate.adm?.[field.key] == null"
-                  @click="locate(`/adm/${field.key}`)"
+              <a-alert
+                v-if="selected.candidate && errorIssues.length"
+                type="warning"
+                show-icon
+                message="已保留提取字段，登记前请查看待处理项"
+              />
+              <p v-if="!extractedFields.length" class="parsing-muted">暂未提取到字段。</p>
+              <div v-for="(field, index) in extractedFields" :key="index" class="parsing-field">
+                <span>{{ field.name }}</span>
+                <b>{{ field.value }}</b>
+                <button
+                  v-if="field.segmentId"
+                  class="parsing-source"
+                  @click="locateSegment(field.segmentId, field.quote)"
                 >
-                  <span>{{ field.label }}{{ field.required ? ' *' : '' }}</span
-                  ><b>{{ selected.candidate.adm?.[field.key] ?? '未提取到' }}</b
-                  ><small>{{ selected.candidate.adm?.[field.key] == null ? '未提供' : '来源' }}</small>
+                  查看原文
                 </button>
-                <div v-for="field in optionalLists" :key="field.key" class="parsing-airline">
-                  <span>{{ field.label }}</span>
-                  <span v-if="!selected.candidate.adm?.[field.key]?.length">未提取到</span>
-                  <button
-                    v-for="(item, index) in selected.candidate.adm?.[field.key]"
-                    :key="index"
-                    class="parsing-source"
-                    @click="locate(`/adm/${field.key}/${index}`)"
-                  >
-                    {{ item }}
-                  </button>
-                </div>
-                <div class="parsing-airline">
-                  <span>系统航司</span
-                  ><b v-if="selected.airlineMatch?.status === 'MATCHED'"
-                    >{{ selected.airlineMatch.name }}（{{ selected.airlineMatch.code }}）</b
-                  ><span v-else>{{ airlineStatus(selected.airlineMatch?.status) }}</span>
-                </div>
-                <div class="parsing-airline">
-                  <span>Related Document Number（关联票号）</span>
-                  <span v-if="!selected.relatedDocuments?.length">未提取到关联票号，可重新校验已保存结果</span>
-                  <button
-                    v-for="document in selected.relatedDocuments"
-                    :key="`${document.segmentId}-${document.number}`"
-                    class="parsing-source"
-                    @click="locateSegment(document.segmentId)"
-                  >
-                    {{ document.number }} · {{ ticketLabel(document.ticketType) }} · {{ document.locator }}
-                  </button>
-                </div>
-              </template>
-              <p v-if="selected.candidate && status?.schemaVersion && selected.candidate.schemaVersion !== status.schemaVersion">
+                <small v-else class="parsing-muted">来源待核对</small>
+              </div>
+              <p v-if="selected.candidate?.adm && status?.schemaVersion && selected.candidate.schemaVersion !== status.schemaVersion">
                 此为旧版结果，点击“重新校验并保存”应用新口径，不调用模型。
               </p>
               <p class="parsing-muted">解析结果用于人工核对，不自动新建ADM或恢复PNR。</p>
@@ -357,9 +332,7 @@
                 </table>
               </div>
             </a-tab-pane>
-            <a-tab-pane key="json" tab="结果 JSON">
-              <pre>{{ JSON.stringify(selected.candidate, null, 2) }}</pre></a-tab-pane
-            ><a-tab-pane key="history" tab="解析记录"
+            <a-tab-pane key="history" tab="解析记录"
               ><p>模型 {{ selected.model || '未调用' }} · 规则 {{ selected.promptVersion || status?.schemaVersion }}</p>
               <p v-if="selected.usage">
                 输入 {{ selected.usage.prompt_tokens }} / 输出 {{ selected.usage.completion_tokens }} tokens
@@ -368,6 +341,10 @@
               <details v-if="selected.originalCandidate">
                 <summary>原始模型返回（未改写）</summary>
                 <pre>{{ JSON.stringify(selected.originalCandidate, null, 2) }}</pre>
+              </details>
+              <details v-else-if="selected.candidate">
+                <summary>查看技术记录</summary>
+                <pre>{{ JSON.stringify(selected.candidate, null, 2) }}</pre>
               </details>
               <div v-for="(check, i) in selected.revalidationHistory" :key="`check-${i}`">
                 <details>
@@ -384,7 +361,7 @@
               </div></a-tab-pane
             ></a-tabs
           >
-          <section v-if="selected.candidate && !busy" class="parsing-event">
+          <section v-if="selected.candidate?.adm && !busy" class="parsing-event">
             <h3>风控事件</h3>
             <dl>
               <dt>事件类型</dt>
@@ -520,7 +497,7 @@ import FormDialog from '@/components/FormDialog.vue'
 import { formatDateTimeDisplay } from '@/utils/dateTimeDisplay'
 import { useAuthStore } from '@/stores/auth'
 import { admApi } from '@/features/adm/api'
-import { parsingApi, type ParseTask, type ParseStatus } from './api'
+import { parsingApi, type ExtractedField, type ParseTask, type ParseStatus } from './api'
 const router = useRouter()
 const auth = useAuthStore()
 const materialMode = ref<'new' | 'append' | 'replace'>('new')
@@ -577,7 +554,7 @@ const stateColor = (s: string) =>
         : 'default'
 const fields = [
   { key: 'number', label: 'ADM编号', required: true },
-  { key: 'airlineCode', label: 'Airline Code' },
+  { key: 'airlineCode', label: '航司代码' },
   { key: 'issuedDate', label: '开具日期' },
   { key: 'amount', label: '正式金额', required: true },
   { key: 'currency', label: '币种', required: true },
@@ -614,6 +591,53 @@ const optionalLists = [
   { key: 'noticeTypes', label: '罚单类型' },
   { key: 'attachmentReferences', label: '原文附件清单' },
 ] as const
+const lineFieldNames = {
+  transactionNumber: '交易编号', ticketNumber: '票号', flight: '航班',
+  flightDate: '航班日期', origin: '始发地', destination: '目的地',
+  gds: 'GDS系统', pcc: 'PCC', amount: '金额', currency: '币种',
+  transactionDate: '操作日期', action: '动作', commissionRate: '佣金比例',
+  commissionAmount: '佣金金额', commissionCurrency: '佣金币种', amountText: '原始费用',
+}
+const evidenceRows = computed(() => {
+  const evidence = selected.value?.candidate?.evidence
+  return Array.isArray(evidence) ? evidence : []
+})
+const extractedFields = computed(() => {
+  const task = selected.value
+  const candidate = task?.candidate
+  if (!candidate) return []
+  const segmentIds = new Set(task.segments?.map((segment) => segment.id))
+  const byPath = new Map(evidenceRows.value
+    .filter((source) => typeof source?.path === 'string' && typeof source.segmentId === 'string' && typeof source.quote === 'string')
+    .map((source) => [source.path, source]))
+  const rowsFor = (name: string, value: unknown, path: string) =>
+    (Array.isArray(value) ? value : [value]).flatMap((item, index) => {
+      if ((typeof item !== 'string' && typeof item !== 'number') || !String(item).trim()) return []
+      const source = byPath.get(Array.isArray(value) ? `${path}/${index}` : path) || byPath.get(path)
+      return [{ name, value: String(item), segmentId: source?.segmentId, quote: source?.quote }]
+    })
+  const rows = [...fields, ...optionalLists].flatMap(({ key, label }) =>
+    rowsFor(label, candidate.adm?.[key], `/adm/${key}`),
+  )
+  const lineFields = [...Object.entries(lineFieldNames).map(([key, label]) => ({ key, label })), ...pnrFields]
+  const details = displayLines.value.flatMap(({ line, index }) =>
+    lineFields.flatMap(({ key, label }) => rowsFor(`明细${index + 1} · ${label}`, line[key], `/lines/${index}/${key}`)),
+  )
+  const related: ExtractedField[] = (task.relatedDocuments || []).map((document) => ({
+    name: '关联票号',
+    value: document.number,
+    segmentId: document.segmentId,
+  }))
+  const distinct = new Map<string, ExtractedField>()
+  for (const field of [...rows, ...(candidate.extractedFields || []), ...related, ...details]) {
+    const key = JSON.stringify([field.name, field.value, field.segmentId, field.quote])
+    distinct.set(key, field)
+  }
+  return [...distinct.values()].map((field) => ({
+    ...field,
+    segmentId: segmentIds.has(field.segmentId || '') ? field.segmentId : undefined,
+  }))
+})
 const pnrFields = [
   { key: 'airlinePnrs', label: '航司PNR' },
   { key: 'gdsPnrs', label: 'GDS编码' },
@@ -651,7 +675,8 @@ const sourceExcerpt = ref<{ before: string; quote: string; after: string }>()
 const activeSource = computed(() => segments.value.find((segment) => segment.id === located.value))
 const issueTarget = (issue: { path: string }) => {
   const index = /^\/evidence\/(\d+)$/.exec(issue.path)
-  return index ? selected.value?.candidate?.evidence?.[Number(index[1])]?.path || issue.path : issue.path
+  const path = index && evidenceRows.value[Number(index[1])]?.path
+  return typeof path === 'string' ? path : issue.path
 }
 const issueValue = (issue: { path: string }) => {
   const key = /^\/adm\/([^/]+)$/.exec(issueTarget(issue))?.[1]
@@ -786,7 +811,7 @@ async function select(id: string, reset = true) {
     if (reset || !task.files.some((f) => f.id === fileId.value)) {
       fileId.value = task.files[0]?.id || ''
       clearSource()
-      tab.value = task.issues?.length ? 'issues' : 'fields'
+      tab.value = 'fields'
     }
     items.value = items.value.map((item) => (item.id === id ? task : item))
     schedule()
@@ -870,7 +895,7 @@ function openReview(mode: 'intake' | 'result') {
   draft.value = Object.fromEntries(reviewFields.map((field) => {
     const value = String(task.candidate?.adm?.[field.key] || '')
     const path = `/adm/${field.key}`
-    const cite = task.candidate?.evidence.find((item) => item.path === path)
+    const cite = evidenceRows.value.find((item) => item?.path === path)
     return [field.key, { value, original: value, segmentId: cite?.segmentId, originalSegmentId: cite?.segmentId,
       quote: cite?.quote || '', originalQuote: cite?.quote || '',
       existingEvidence: Boolean(cite) && !task.issues?.some((issue) => issue.level === 'error' && issue.path === path) }]
@@ -934,7 +959,7 @@ async function revalidate() {
     const result = await parsingApi.revalidate(task)
     if (stopped || token !== generation) return
     selected.value = result
-    tab.value = result.issues?.length ? 'issues' : 'fields'
+    tab.value = result.candidate ? 'fields' : 'issues'
     await loadList()
   } catch (e) {
     if (token === generation) error.value = message(e)
@@ -960,9 +985,9 @@ async function retrySave() {
   }
 }
 async function locate(path: string) {
-  const evidence = selected.value?.candidate?.evidence
-  const e = evidence?.find((e) => e.path === path) || evidence?.find((e) => e.path.startsWith(`${path}/`))
-  await locateSegment(e?.segmentId, e?.quote)
+  const evidence = evidenceRows.value
+  const e = evidence.find((e) => e?.path === path) || evidence.find((e) => typeof e?.path === 'string' && e.path.startsWith(`${path}/`))
+  await locateSegment(e?.segmentId, typeof e?.quote === 'string' ? e.quote : undefined)
 }
 function clearSource() {
   located.value = ''
@@ -1118,28 +1143,23 @@ onBeforeUnmount(() => {
 }
 .parsing-field {
   display: grid;
-  grid-template-columns: 90px minmax(0, 1fr) 30px;
+  grid-template-columns: minmax(65px, 1fr) minmax(0, 2fr) auto;
+  align-items: start;
   gap: 8px;
-  width: 100%;
-  border: 0;
   border-bottom: 1px solid #e8edf3;
   padding: 10px 0;
-  text-align: left;
-  background: white;
-  cursor: pointer;
 }
-.parsing-field-error {
-  border-left: 3px solid #cf1322;
-  padding-left: 8px;
-}
-.parsing-field:disabled {
-  cursor: default;
-  color: #58677b;
-}
+.parsing-field > span,
 .parsing-field b {
   overflow-wrap: anywhere;
 }
-.parsing-field small,
+.parsing-field b {
+  white-space: pre-wrap;
+}
+.parsing-field button,
+.parsing-field small {
+  white-space: nowrap;
+}
 .parsing-source {
   color: #1667ce;
 }
@@ -1268,12 +1288,6 @@ onBeforeUnmount(() => {
 .parsing-extra-actions {
   margin-left: auto;
   font-size: 12px;
-}
-.parsing-airline {
-  display: grid;
-  gap: 8px;
-  padding: 12px 0;
-  border-bottom: 1px solid #e8edf3;
 }
 .parsing-feedback {
   padding: 12px;

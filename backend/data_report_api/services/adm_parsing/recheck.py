@@ -4,10 +4,10 @@ import re
 from datetime import datetime
 from decimal import Decimal
 
-from .contract import ADM_LIST_FIELDS, ARC_MEMO, CURRENCIES, GDS_PNR_ROLE_LABEL, LINE_FIELDS, MONEY, VERSION, virtual_ticket_text
+from .contract import ADM_LIST_FIELDS, ARC_MEMO, CURRENCIES, GDS_PNR_ROLE_LABEL, LINE_FIELDS, MONEY, VERSION, display_fields, virtual_ticket_text
 from .table_sources import bind_sources
 
-VALIDATION_VERSION = "adm-validation/2.8"
+VALIDATION_VERSION = "adm-validation/2.9"
 REMOVED = {"/adm/issuer", "/adm/supplierName", "/adm/airline"}
 CELL_GAP = r"[^\S\r\n]+"
 AMOUNT_CELL = MONEY.pattern.removesuffix(r"\Z")
@@ -480,6 +480,8 @@ def prepare(candidate, segments):
     result, changes = copy.deepcopy(candidate), []
     if not isinstance(result, dict):
         return result, changes
+    if "extractedFields" in result:
+        result["extractedFields"] = display_fields(result["extractedFields"], segments)
     if result.get("schemaVersion") not in ("adm-extraction/1.1", "adm-extraction/1.2", VERSION):
         return result, changes
     adm = result.get("adm")

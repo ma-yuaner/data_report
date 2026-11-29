@@ -8,12 +8,21 @@ VERSION = "adm-extraction/1.3"
 ADM_LIST_FIELDS = ("noticeTypes", "attachmentReferences")
 ADM_FIELDS = ("number", "airlineCode", "issuedDate", "amount", "currency", "reason", "dueDate", "reportingDate", *ADM_LIST_FIELDS)
 LINE_FIELDS = ("lineId", "transactionNumber", "pnrs", "ticketNumber", "ticketType", "flight", "flightDate", "origin", "destination", "gds", "pcc", "amount", "currency", "airlinePnrs", "gdsPnrs", "transactionDate", "action", "amountPurpose", "commissionRate", "commissionAmount", "commissionCurrency", "amountText")
+FORMAL_FIELDS = ("schemaVersion", "adm", "lines", "evidence", "conflicts")
 CURRENCIES = set("CNY HKD USD EUR GBP JPY SGD AUD CAD KRW THB TWD MYR IDR AED".split())
 MONEY = re.compile(r"(?:0|[1-9]\d{0,14})(?:\.\d{1,4})?\Z")
 GDS_PNR_ROLE_LABEL = r"GDS_RLOC|Booking Ref|GDS.{0,12}(?:PNR|record)|GDS编码"
 ARC_MEMO = re.compile(r"^\s*Memo[ \t]*:[ \t]*([0-9]{10})[ \t]*$", re.I | re.M)
 ARC_CARRIER = re.compile(r"^[ \t]*Carrier[ \t]*:[ \t]*([0-9]{3})[ \t]*$", re.I | re.M)
 ARC_ISSUED = re.compile(r"^[ \t]*Issued[ \t]*:[ \t]*(\d{1,2}/\d{1,2}/\d{4})[ \t]*$", re.I | re.M)
+ADM_AMOUNT_LABEL = re.compile(r"\bTotal\b|\bAmount[ ,:]|正式金额|罚单金额", re.I)
+NON_ADM_AMOUNT_LABEL = re.compile(
+    r"^\s*(?:(?:tax(?:es)?|fare|commission|unit penalty|税费|税额|票价|佣金|单位罚款)"
+    r"\s*(?:subtotal|total|amount|[:：]|小计|合计|金额)|"
+    r"(?:sub\s*total|total|amount)\s+(?:tax(?:es)?|fare|commission|unit penalty)\b)", re.I,
+)
+TAX_SECTION = re.compile(r"^\s*(?:ISO\s+)?Tax\s+Code\b.*\bTax\s+Amount\b", re.I | re.M)
+UNQUALIFIED_TOTAL = re.compile(r"^\s*Total\s*(?:[:：]|\d|[$€£]|[A-Z]{3}\b)", re.I)
 
 
 def arc_field_values(sources, quotes, pattern):
@@ -44,7 +53,7 @@ def strict_loads(raw):
 def template():
     adm = dict.fromkeys(ADM_FIELDS)
     adm.update({key: [] for key in ADM_LIST_FIELDS})
-    return {"schemaVersion": VERSION, "adm": adm, "lines": [], "evidence": [], "conflicts": []}
+    return {"schemaVersion": VERSION, "adm": adm, "lines": [], "evidence": [], "conflicts": [], "extractedFields": []}
 
 
 def output_schema():
@@ -72,6 +81,7 @@ def output_schema():
         "lines": array(record(line)),
         "evidence": array(record(dict.fromkeys(("path", "segmentId", "quote"), string))),
         "conflicts": array(record({"path": string, "description": string, "segmentIds": array(string)})),
+        "extractedFields": array(record({"name": string, "value": string, "segmentId": nullable, "quote": nullable})),
     })
 
 
@@ -88,6 +98,38 @@ def matches_output_shape(value, schema):
     return (isinstance(value, str) or (value is None and isinstance(kind, list))) and (
         "enum" not in schema or value in schema["enum"]
     )
+
+
+def display_fields(value, segments):
+    """Keep review candidates independently of the formal validation result."""
+    if not isinstance(value, list):
+        return []
+    sources = {segment["id"]: segment["text"] for segment in segments}
+    result = []
+    seen = set()
+    for item in value[:2000]:
+        if not isinstance(item, dict):
+            continue
+        name, field_value = item.get("name"), item.get("value")
+        if not isinstance(name, str) or not isinstance(field_value, str):
+            continue
+        name, field_value = name.strip(), field_value.strip()
+        if not name or not field_value:
+            continue
+        field = {"name": name[:120], "value": field_value[:4000]}
+        segment_id, quote = item.get("segmentId"), item.get("quote")
+        source = sources.get(segment_id, "") if isinstance(segment_id, str) else ""
+        if (isinstance(quote, str) and len(quote) <= 4000 and quote in source
+                and " ".join(field_value.split()) in " ".join(quote.split())):
+            field.update(segmentId=segment_id, quote=quote)
+        elif field_value in source:
+            # Keep a source location even if the model's precise excerpt is unusable.
+            field["segmentId"] = segment_id
+        key = tuple(field.values())
+        if key not in seen:
+            result.append(field)
+            seen.add(key)
+    return result
 
 
 def validate(value, segments):
@@ -146,7 +188,8 @@ def validate(value, segments):
         if (record.get("amount") is None) != (record.get("currency") is None):
             issue("AMOUNT_CURRENCY_PAIR", path, "金额与币种须同时存在或同时缺失")
 
-    if not keys(value, ("schemaVersion", "adm", "lines", "evidence", "conflicts"), ""):
+    root_fields = (*FORMAL_FIELDS, "extractedFields") if isinstance(value, dict) and "extractedFields" in value else FORMAL_FIELDS
+    if not keys(value, root_fields, ""):
         return issues
     if value.get("schemaVersion") != VERSION:
         issue("INVALID_VERSION", "/schemaVersion", "解析契约版本不支持")
@@ -195,6 +238,7 @@ def validate(value, segments):
         and isinstance(adm, dict) and ARC_MEMO.findall(s["text"]) == [adm.get("number")]
     }
     arc_quotes = {}
+    amount_sources = []
     proven = set()
     proven_quotes = {}
     normal = lambda s: re.sub(r"\s+", "", str(s)).replace(",", "").casefold()
@@ -217,6 +261,8 @@ def validate(value, segments):
         else:
             proven.add(path)
             proven_quotes.setdefault(path, []).append(quote)
+            if path == "/adm/amount":
+                amount_sources.append(sources[segment_id]["text"])
             if segment_id in arc_sources:
                 arc_quotes.setdefault(path, []).append((segment_id, quote))
     for path in list(proven):
@@ -327,8 +373,20 @@ def validate(value, segments):
                         issue("DATE_VALUE_EVIDENCE", "/adm/" + key, "日期值与所引原文不符；歧义日期请保留缺失并核对")
         if adm.get("issuedDate") and adm.get("dueDate") and isinstance(adm["issuedDate"], str) and isinstance(adm["dueDate"], str) and adm["dueDate"] < adm["issuedDate"]:
             issue("DATE_ORDER", "/adm/dueDate", "截止早于开具日期，请人工核对", "warning")
-        aq = " ".join(proven_quotes.get("/adm/amount", []))
-        if aq and not re.search(r"Total|Amount[ ,:]|正式金额|罚单金额", aq, re.I):
+        amount_quotes = proven_quotes.get("/adm/amount", [])
+        def formal_line(line, source):
+            if not ADM_AMOUNT_LABEL.search(line) or NON_ADM_AMOUNT_LABEL.search(line):
+                return False
+            if UNQUALIFIED_TOTAL.match(line):
+                heading = TAX_SECTION.search(source)
+                if heading and normal(line) not in normal(source[:heading.start()]):
+                    return False
+            return True
+
+        if amount_quotes and not any(
+            formal_line(line, source)
+            for quote, source in zip(amount_quotes, amount_sources) for line in quote.splitlines()
+        ):
             issue("ADM_AMOUNT_ROLE", "/adm/amount", "正式金额必须引用ADM总额上下文，不能使用每段费率、票价或佣金")
     document_numbers = set()
     for segment in segments:

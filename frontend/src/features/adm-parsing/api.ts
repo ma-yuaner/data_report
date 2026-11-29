@@ -1,5 +1,6 @@
 import { http } from '@/api/http'
 export type ParseIssue = { code: string; path: string; message: string; level: 'error' | 'warning' }
+export type ExtractedField = { name: string; value: string; segmentId?: string; quote?: string }
 export type ParseTask = {
   id: string
   ownerId: string
@@ -42,8 +43,8 @@ export type ParseTask = {
   files: { id: string; name: string; size: number; sha256: string }[]
   segments?: { id: string; fileId: string; locator: string; text: string }[]
   candidate?: {
-    schemaVersion: string
-    adm: Record<string, string | string[] | null | undefined> & {
+    schemaVersion?: string
+    adm?: Record<string, string | string[] | null | undefined> & {
       number?: string | null
       airlineCode?: string | null
       currency?: string | null
@@ -53,9 +54,10 @@ export type ParseTask = {
       noticeTypes?: string[]
       attachmentReferences?: string[]
     }
-    lines: Record<string, unknown>[]
-    evidence: { path: string; segmentId: string; quote: string }[]
-    conflicts: unknown[]
+    extractedFields?: ExtractedField[]
+    lines?: Record<string, unknown>[]
+    evidence?: { path: string; segmentId: string; quote: string }[]
+    conflicts?: unknown[]
   } | null
   issues?: ParseIssue[]
   error?: { code: string; message: string } | null
