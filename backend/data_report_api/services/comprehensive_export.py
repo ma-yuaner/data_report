@@ -1080,6 +1080,8 @@ class ComprehensiveExportService:
                         cell = WriteOnlyCell(sheet, value=value)
                         if item.value_type == "text":
                             cell.number_format = "@"
+                            if item.key == "lossReason" and value is not None:
+                                cell.data_type = "s"
                         elif item.value_type == "date":
                             cell.number_format = "yyyy-mm-dd"
                         elif item.value_type == "datetime":

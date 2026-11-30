@@ -86,6 +86,14 @@ DETAIL_SPECS = {
             column("supplierName", "供应商名称", "supplier_name", width=150),
             column("policyOperator", "政策员", "policy_operator", width=110),
             column("operator", "出票员", "issue_operator", width=110),
+            column(
+                "lossReason",
+                "亏损原因",
+                "COALESCE(NULLIF(TRIM(reason_dict.det_cname), ''), "
+                "NULLIF(TRIM(source_order.profit_reason_type), ''))",
+                width=220,
+                raw=True,
+            ),
         ),
         base_condition=(
             "src.order_status='TICKETED' AND src.issue_status='I_UPDATED' "
@@ -265,6 +273,15 @@ def build_detail_queries(
     count_query = f"SELECT COUNT(1) FROM {table} src WHERE {where_clause}"
     offset = (page - 1) * page_size
     select_clause = ",\n       ".join(item.expression for item in spec.columns)
+    from_clause = f"FROM {table} src\n"
+    if business == "issue":
+        from_clause += (
+            f"LEFT JOIN {database}.bi_order_wide_year source_order ON source_order.id=src.order_id\n"
+            " AND source_order.ota_code=src.ota_code AND source_order.ota_order_no=src.ota_order_no\n"
+            f"LEFT JOIN {database}.bi_risk_reason_dict reason_dict\n"
+            "  ON reason_dict.parent_code='PRODUCT_PROFIT_REASON_TYPE'\n"
+            " AND reason_dict.det_code=NULLIF(TRIM(source_order.profit_reason_type), '')\n"
+        )
     order_by = f"src.{spec.time_field} DESC, src.{spec.order_field} DESC"
     if segment_profit_order is not None:
         directions = {"asc": "ASC", "desc": "DESC"}
@@ -274,7 +291,7 @@ def build_detail_queries(
         order_by = f"({ISSUE_SEGMENT_PROFIT}) IS NULL, ({ISSUE_SEGMENT_PROFIT}) {direction}, {order_by}"
     data_query = (
         f"SELECT {select_clause}\n"
-        f"FROM {table} src\n"
+        f"{from_clause}"
         f"WHERE {where_clause}\n"
         f"ORDER BY {order_by}\n"
         "LIMIT %s OFFSET %s"

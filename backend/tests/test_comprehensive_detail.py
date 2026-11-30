@@ -86,7 +86,7 @@ def test_each_business_uses_its_mysql_wide_table(
     [
         (
             "issue",
-            ["出票日期", "OTA订单号", "OTA平台名称", "站点名称", "航司", "航程", "航段数", "票数", "预估利润(公式)", "单段利润", "供应商名称", "政策员", "出票员"],
+            ["出票日期", "OTA订单号", "OTA平台名称", "站点名称", "航司", "航程", "航段数", "票数", "预估利润(公式)", "单段利润", "供应商名称", "政策员", "出票员", "亏损原因"],
         ),
         (
             "change",
@@ -190,6 +190,7 @@ def test_service_returns_mysql_rows_without_hive_or_demo_fallback():
             "供应商A",
             "李小青",
             "出票员A",
+            "票价变动",
         )
     ]
     with patch.object(module, "DataSource", return_value=source) as data_source:
@@ -206,6 +207,8 @@ def test_service_returns_mysql_rows_without_hive_or_demo_fallback():
     assert result["rows"][0]["estimatedProfit"] == "12.34000000"
     assert result["rows"][0]["ticketCount"] == 3
     assert result["rows"][0]["singleSegmentProfit"] == "6.17000000"
+    assert result["rows"][0]["lossReason"] == "票价变动"
+    assert result["columns"][-1]["key"] == "lossReason"
     assert result["columns"][0]["title"] == "出票日期"
     assert data_source.call_args.args[0]["DATA_MODE"] == "mysql"
     count_cursor.execute.assert_called_once()
