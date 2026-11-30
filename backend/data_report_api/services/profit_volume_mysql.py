@@ -15,16 +15,13 @@ DIMENSION_COLUMNS = tuple(dict.fromkeys(column for columns in DIMENSIONS.values(
 
 
 class ProfitVolumeMySQLSource:
-    def __init__(self, config, allowed_users):
+    def __init__(self, config):
         options = {**config, "DATA_MODE": "mysql"}
         if config.get("PROFIT_VOLUME_MYSQL_DATABASE"):
             options["MYSQL_DATABASE"] = config["PROFIT_VOLUME_MYSQL_DATABASE"]
         self.source = DataSource(options)
-        self.allowed_users = frozenset(allowed_users)
 
     def __call__(self, start, end, dimensions, principal, version, target):
-        if not principal or (not principal.get("is_admin") and principal.get("username") not in self.allowed_users):
-            raise PermissionError
         try:
             with closing(self.source.connect()) as conn, closing(conn.cursor()) as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")

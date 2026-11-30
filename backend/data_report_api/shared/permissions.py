@@ -2,6 +2,9 @@
 
 from typing import Any
 
+ISSUE_PROFIT_VOLUME_VIEW_PERMISSION = "analysis.issue.profit_volume.view"
+
+
 PLACEMENT_POLICY_EXPORT_PERMISSION = "smart_placement.policies.export"
 
 

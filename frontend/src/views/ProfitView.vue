@@ -23,11 +23,11 @@
       <span class="filter-tip">与经营总览保持同一出票过滤口径</span>
     </div>
 
-    <a-space class="section-gap">
+    <a-space v-if="canViewProfitVolume" class="section-gap">
       <a-button :type="profitVolume ? 'default' : 'primary'" @click="profitVolume = false">出票经营</a-button>
       <a-button :type="profitVolume ? 'primary' : 'default'" @click="profitVolume = true">盈/冲</a-button>
     </a-space>
-    <IssueProfitVolume v-if="profitVolume" :key="appliedPeriod.revision" :start-date="appliedPeriod.start" :end-date="appliedPeriod.end" />
+    <IssueProfitVolume v-if="profitVolume && canViewProfitVolume" :key="appliedPeriod.revision" :start-date="appliedPeriod.start" :end-date="appliedPeriod.end" />
     <template v-else>
     <a-alert v-if="error" type="error" show-icon :message="error" class="section-gap" />
 
@@ -102,6 +102,7 @@ import BaseChart from '@/components/BaseChart.vue'
 import DataStateBar from '@/components/DataStateBar.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import IssueProfitVolume from '@/features/profit-volume/IssueProfitVolume.vue'
+import { useAuthStore } from '@/stores/auth'
 
 type DimensionKey = 'platform' | 'airline' | 'supplier' | 'organization'
 
@@ -116,6 +117,9 @@ const now = new Date()
 const startDate = ref(formatDate(now))
 const endDate = ref(formatDate(now))
 const profitVolume = ref(false)
+const auth = useAuthStore()
+const canViewProfitVolume = computed(() => Boolean(auth.user?.isAdmin ||
+  auth.user?.permissions?.includes('analysis.issue.profit_volume.view')))
 const appliedPeriod = ref({ start: startDate.value, end: endDate.value, revision: 0 })
 const periodPreset = ref('today')
 const data = ref<IssueProfitAnalysisData>()

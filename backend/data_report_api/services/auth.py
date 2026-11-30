@@ -14,7 +14,7 @@ import bcrypt
 from werkzeug.security import check_password_hash
 
 from .data_source import DataSource
-from ..shared.permissions import PLACEMENT_POLICY_EXPORT_PERMISSION
+from ..shared.permissions import ISSUE_PROFIT_VOLUME_VIEW_PERMISSION, PLACEMENT_POLICY_EXPORT_PERMISSION
 from ..time_utils import business_now_naive
 
 
@@ -84,6 +84,7 @@ BUSINESS_ROLE_CATALOG = (
     {"code": "POLICY_OPERATOR", "name": "智能业务执行员", "description": "认领已审核任务并登记投放结果"},
 )
 PERMISSION_CATALOG = (
+    {"code": ISSUE_PROFIT_VOLUME_VIEW_PERMISSION, "name": "查看出票盈/冲", "description": "查看已同步的全量出票盈/冲日报、维度与客票明细", "menuCode": "analysis.issue"},
     {"code": "assets.inventory.view", "name": "查看完整资产目录", "description": "查看已发布快照中的库表、字段、依赖证据与治理缺口", "menuCode": "data_assets"},
     {"code": "assets.dictionary.manage", "name": "维护资产业务字典", "description": "保存及发布业务字典修订，不修改源库结构；同时需要完整资产目录查看权限", "menuCode": "data_assets"},
     {"code": ACCOUNT_DELETE_PERMISSION, "name": "删除账号", "description": "查看普通账号的删除列表并删除普通账号，不能删除自己或管理员", "menuCode": "system.accounts"},

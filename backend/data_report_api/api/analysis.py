@@ -13,6 +13,7 @@ from ..services.risk_business_analysis import RiskBusinessAnalysisService
 from ..services.issue_profit_analysis import IssueProfitAnalysisService
 from ..services.profit_problem_center import ProfitProblemCenterService
 from ..services.profit_volume import ProfitVolumeService
+from ..shared.permissions import ISSUE_PROFIT_VOLUME_VIEW_PERMISSION, permission_codes
 from .common import json_body, ok
 
 
@@ -20,6 +21,10 @@ def register_routes(api: Blueprint) -> None:
     @api.get("/v1/analysis/issue-profit/profit-volume", defaults={"detail": False})
     @api.get("/v1/analysis/issue-profit/profit-volume/details", defaults={"detail": True})
     def comprehensive_profit_volume(detail: bool):
+        user = getattr(g, "current_user", None)
+        if not user or (not user.get("is_admin") and ISSUE_PROFIT_VOLUME_VIEW_PERMISSION not in permission_codes(user)):
+            return jsonify({"success": False, "message": "当前账号没有查看出票盈/冲的权限。",
+                            "data": None, "code": "PROFIT_VOLUME_FORBIDDEN"}), 403
         try:
             source = current_app.extensions.get("profit_volume_source")
             return ok(ProfitVolumeService(source).query(request.args, g.current_user, detail=detail))
