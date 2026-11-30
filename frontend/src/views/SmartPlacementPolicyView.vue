@@ -558,8 +558,8 @@ const detailFlowSteps = flowSteps.slice(0, 4).map(step => ({ title: step.title }
 const summaryCards: { key: PlacementTaskStatus; label: string; note: string; tone: string }[] = [
   { key: 'CLAIMABLE', label: '可认领', note: '已提交待领取', tone: 'blue' },
   { key: 'IN_PROGRESS', label: '执行中', note: '已认领未完成投放', tone: 'blue' },
+  { key: 'PENDING_RECALL', label: '待收回', note: '等待确认收回', tone: 'blue' },
   { key: 'MONITORING', label: '监控中', note: '已登记政策并匹配订单', tone: 'green' },
-  { key: 'FAILED', label: '投放失败', note: '等待重试或关闭', tone: 'red' },
 ]
 function taskStepIndex(status: PlacementTaskStatus) {
   return ({
