@@ -42,6 +42,7 @@ class IssuanceSnapshot:
     covered_days: frozenset[date]
     records: Iterable[Issuance]
     ads_daily: Mapping[date, tuple] | None = None
+    aggregated: Mapping[tuple[date | None, str], "Totals"] | None = None
 
 
 class SnapshotUnavailable(Exception):
@@ -58,6 +59,7 @@ class Totals:
     records: int = 0
     tickets: set[str] = field(default_factory=set)
     unrecognized_tickets: int = 0
+    sql_ticket_count: int | None = None
 
     def add(self, row):
         self.records += 1
@@ -84,7 +86,7 @@ class Totals:
             "perSegmentProfit": format(self.profit / self.segments, "f")
             if self.segments and not self.profit_missing and not self.segment_missing else None,
             "recordCount": self.records,
-            "ticketCount": len(self.tickets),
+            "ticketCount": len(self.tickets) if self.sql_ticket_count is None else self.sql_ticket_count,
             "unrecognizedTicketRecords": self.unrecognized_tickets,
             "segmentMissingCount": self.segment_missing,
             "profitMissingCount": self.profit_missing,
@@ -163,11 +165,15 @@ class ProfitVolumeService:
         labels = (*GROUPS, "unclassified")
         daily = {day: {key: Totals() for key in labels} for day in days}
         combined = {key: Totals() for key in labels}
-        for row in self.checked_records(snapshot, days[0], days[-1]):
-            group = row.group or "unclassified"
-            for result in (daily[row.day], combined):
-                result[group].add(row)
-                result["total"].add(row)
+        if snapshot.aggregated is not None:
+            for (day, group), totals in snapshot.aggregated.items():
+                (combined if day is None else daily[day])[group] = totals
+        else:
+            for row in self.checked_records(snapshot, days[0], days[-1]):
+                group = row.group or "unclassified"
+                for result in (daily[row.day], combined):
+                    result[group].add(row)
+                    result["total"].add(row)
         differences = []
         if snapshot.ads_daily is not None:
             for day, groups in daily.items():

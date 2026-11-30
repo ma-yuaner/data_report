@@ -4,6 +4,7 @@ import { Drawer as ADrawer } from 'ant-design-vue'
 import type { ComprehensiveDetailData, DimensionKey, FilterScope } from '@/api/comprehensive'
 import { fetchProfitVolumeDetails, fetchProfitVolumeDimension, profitGroups, type Drilldown, type ProfitGroup, type ProfitMetric } from '@/api/profitVolume'
 import ProfitVolumeReport from './ProfitVolumeReport.vue'
+import { formatProfitVolumeAmount, formatProfitVolumeCount } from './format'
 
 const props = defineProps<{ startDate: string; endDate: string }>()
 const labels = { platform: '平台', site: '站点', airline: '航司', product: '产品', policy: '政策员', supplier: '供应商', gds: 'GDS' } as const
@@ -35,19 +36,28 @@ const detailColumns = [
   ...[['ota_cname','平台'],['ota_site_cname','站点'],['airline_code','航司'],['ticket_product_raw','产品'],
     ['policy_operator','政策员'],['supplier_name','供应商'],['gds_code','GDS']]
     .map(([key,title]) => ({key,title,width:110})),
-  { key: 'segmentCount', title: '航段数', width: 90 },
-  { key: 'presaleProfit', title: '售前利润（元）', width: 145 },
+  { key: 'segmentCount', title: '航段数', width: 90, align: 'right' as const },
+  { key: 'presaleProfit', title: '售前利润（元）', width: 145, align: 'right' as const },
 ].map(column => ({...column,dataIndex:column.key}))
+const countColumns = ['ticketCount', 'unrecognizedTicketRecords', 'segmentCount']
+const moneyColumns = ['profit', 'perSegmentProfit', 'presaleProfit']
 const columns = [
-  { title: '维度项', dataIndex: 'label', key: 'label' },
-  { title: '可识别票数', dataIndex: 'ticketCount', key: 'ticketCount' },
-  { title: '未识别记录', dataIndex: 'unrecognizedTicketRecords', key: 'unrecognizedTicketRecords' },
-  { title: '航段数', dataIndex: 'segmentCount', key: 'segmentCount' },
-  { title: '售前利润（元）', dataIndex: 'profit', key: 'profit' },
-  { title: '单段利润（元/段）', dataIndex: 'perSegmentProfit', key: 'perSegmentProfit' },
-  { title: '操作', key: 'action' },
-]
-const format = (value: unknown) => value ?? '—'
+  { title: '维度项', dataIndex: 'label', key: 'label', width: 240 },
+  { title: '可识别票数', dataIndex: 'ticketCount', key: 'ticketCount', width: 110 },
+  { title: '未识别记录', dataIndex: 'unrecognizedTicketRecords', key: 'unrecognizedTicketRecords', width: 110 },
+  { title: '航段数', dataIndex: 'segmentCount', key: 'segmentCount', width: 85 },
+  { title: '售前利润（元）', dataIndex: 'profit', key: 'profit', width: 145 },
+  { title: '单段利润（元/段）', dataIndex: 'perSegmentProfit', key: 'perSegmentProfit', width: 145 },
+  { title: '操作', key: 'action', width: 110 },
+].map(column => ({
+  ...column,
+  align: countColumns.includes(column.key) || moneyColumns.includes(column.key) ? 'right' as const : 'left' as const,
+}))
+function formatCell(key: string, value: string | number | null | undefined) {
+  if (moneyColumns.includes(key)) return formatProfitVolumeAmount(value)
+  if (countColumns.includes(key)) return formatProfitVolumeCount(value == null ? null : Number(value))
+  return value ?? '—'
+}
 function startDrill(selection: Drilldown) {
   drill.value = selection
   filters.value = {}
@@ -100,44 +110,93 @@ watch([open, drill, scope, dimension, details, page], async (_, _old, onCleanup)
 <template>
   <ProfitVolumeReport :scope="baseScope" scope-label="出票分析" @drill="startDrill" />
   <a-drawer v-model:open="open" :width="'min(100%, 1180px)'" :title="details ? '逐票出票明细' : '出票日维度分析'">
-    <a-space wrap class="scope">
+    <div class="drill-scope">
       <strong>{{ drill?.date }} · {{ drill && profitGroups[drill.group] }}</strong>
-      <a-tag v-for="key in keys.filter(key => filters[key])" :key="key" :closable="!details" @close.prevent="clear(key)">
-        {{ labels[key] }} {{ filters[key]?.label }}
-      </a-tag>
-    </a-space>
+      <a-space v-if="keys.some(key => filters[key])" wrap :size="[6, 6]">
+        <a-tag v-for="key in keys.filter(key => filters[key])" :key="key" :closable="!details" @close.prevent="clear(key)">
+          {{ labels[key] }} {{ filters[key]?.label }}
+        </a-tag>
+      </a-space>
+    </div>
     <a-alert v-if="error" type="warning" :message="error" show-icon />
     <a-spin v-else :spinning="loading">
       <template v-if="details">
-        <a-button @click="details = false">返回维度分析</a-button>
-        <p v-if="detailData">共 {{ detailData.ticketCount }} 票 · {{ detailData.total }} 条出票记录 · {{ detailData.unrecognizedTicketRecords }} 条票号待识别</p>
-        <a-table class="results" :columns="detailColumns" :data-source="detailData?.rows ?? []" row-key="recordKey" size="small"
+        <div class="detail-toolbar">
+          <a-button @click="details = false">返回维度分析</a-button>
+          <span v-if="detailData">
+            共 {{ formatProfitVolumeCount(detailData.ticketCount) }} 票 · {{ formatProfitVolumeCount(detailData.total) }} 条出票记录 ·
+            {{ formatProfitVolumeCount(detailData.unrecognizedTicketRecords) }} 条票号待识别
+          </span>
+        </div>
+        <a-table class="drill-table" :columns="detailColumns" :data-source="detailData?.rows ?? []" row-key="recordKey" size="small"
           :scroll="{ x: 1470, y: 480 }" :pagination="{ current: page, pageSize: 50, total: detailData?.total ?? 0, showSizeChanger: false, showTotal: (value: number) => `共 ${value} 条记录`, onChange: (value: number) => page = value }">
-          <template #bodyCell="{ text }">{{ format(text) }}</template>
+          <template #bodyCell="{ column, text }">{{ formatCell(column.key, text) }}</template>
         </a-table>
       </template>
       <template v-else>
-        <a-space class="scope">
-          <a-button v-for="group in groups" :key="group" :type="drill?.group === group ? 'primary' : 'default'" @click="changeGroup(group)">{{ profitGroups[group] }}</a-button>
-        </a-space>
-        <br />
-        <a-space wrap>
-          <a-button v-for="key in available" :key="key" :type="dimension === key ? 'primary' : 'default'" @click="dimension = key">按{{ labels[key] }}</a-button>
-        </a-space>
-        <p v-if="total" class="results">共 {{ total.ticketCount }} 票 · {{ total.unrecognizedTicketRecords }} 条票号待识别 · {{ format(total.segmentCount) }} 段 · {{ format(total.profit) }} 元</p>
-        <a-table v-if="available.length" :columns="columns" :data-source="rows" row-key="value" size="small" :scroll="{ x: 640 }">
+        <div class="drill-controls">
+          <div class="control-row">
+            <span class="control-label">类别</span>
+            <a-space wrap :size="[6, 6]">
+              <a-button v-for="group in groups" :key="group" size="small" :type="drill?.group === group ? 'primary' : 'default'"
+                :aria-pressed="drill?.group === group" @click="changeGroup(group)">{{ profitGroups[group] }}</a-button>
+            </a-space>
+          </div>
+          <div v-if="available.length" class="control-row">
+            <span class="control-label">维度</span>
+            <a-space wrap :size="[6, 6]">
+              <a-button v-for="key in available" :key="key" size="small" :type="dimension === key ? 'primary' : 'default'"
+                :aria-pressed="dimension === key" @click="dimension = key">{{ labels[key] }}</a-button>
+            </a-space>
+          </div>
+        </div>
+        <div class="drill-overview">
+          <dl v-if="total" class="drill-metrics">
+            <div><dt>可识别票数</dt><dd>{{ formatProfitVolumeCount(total.ticketCount) }}</dd></div>
+            <div><dt>未识别记录</dt><dd>{{ formatProfitVolumeCount(total.unrecognizedTicketRecords) }}</dd></div>
+            <div><dt>航段数</dt><dd>{{ formatProfitVolumeCount(total.segmentCount) }}</dd></div>
+            <div><dt>售前利润（元）</dt><dd>{{ formatProfitVolumeAmount(total.profit) }}</dd></div>
+            <div><dt>单段利润（元/段）</dt><dd>{{ formatProfitVolumeAmount(total.perSegmentProfit) }}</dd></div>
+          </dl>
+          <a-button type="primary" :disabled="!total?.recordCount || loading" @click="page = 1; detailData = undefined; details = true">
+            查看逐票明细
+          </a-button>
+        </div>
+        <a-table v-if="available.length" class="drill-table" :columns="columns" :data-source="rows" row-key="value" size="small"
+          :scroll="{ x: 945 }" :pagination="{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }">
           <template #bodyCell="{ column, text, record }">
-            <a-button v-if="column.key === 'action'" type="link" @click="narrow(record)">按此项下钻</a-button>
-            <template v-else>{{ format(text) }}</template>
+            <a-button v-if="column.key === 'action'" type="link" size="small" @click="narrow(record)">按此项下钻</a-button>
+            <template v-else>{{ formatCell(column.key, text) }}</template>
           </template>
         </a-table>
-        <a-button class="results" type="primary" :disabled="!total?.recordCount || loading" @click="page = 1; detailData = undefined; details = true">查看逐票明细</a-button>
       </template>
     </a-spin>
   </a-drawer>
 </template>
 
 <style scoped>
-.scope { margin-bottom: 16px; }
-.results { margin-top: 12px; }
+.drill-scope, .detail-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.drill-scope :deep(.ant-tag) { margin-inline-end: 0; white-space: normal; overflow-wrap: anywhere; }
+.drill-controls { display: grid; gap: 8px; margin-bottom: 12px; }
+.control-row { display: flex; align-items: baseline; gap: 12px; }
+.control-label { color: #52627a; flex: none; }
+.drill-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.drill-metrics { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0; }
+.drill-metrics dt { color: #52627a; }
+.drill-metrics dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.drill-table :deep(td) { font-variant-numeric: tabular-nums; }
+.drill-table :deep(td:first-child) { overflow-wrap: anywhere; }
 </style>

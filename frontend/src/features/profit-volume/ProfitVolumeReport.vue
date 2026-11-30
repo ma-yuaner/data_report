@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import type { FilterScope } from '@/api/comprehensive'
 import { fetchProfitVolume, profitGroups, type Drilldown, type ProfitGroup, type ProfitMetric, type ProfitVolumeData } from '@/api/profitVolume'
 
+import { formatProfitVolumeAmount, formatProfitVolumeCount } from './format'
+
 const props = defineProps<{ scope: FilterScope; scopeLabel: string }>()
 const emit = defineEmits<{ drill: [selection: Drilldown] }>()
 const data = ref<ProfitVolumeData>()
@@ -27,13 +29,9 @@ const columns = [
 ]
 const rows = computed(() => data.value ? [...data.value.rows, { ...data.value.summary, date: '区间合计' }] : [])
 const hasRecords = computed(() => Boolean(data.value?.summary.total.recordCount))
-const formatter = new Intl.NumberFormat('zh-CN', {
-  style: 'currency', currency: 'CNY', currencySign: 'accounting', maximumFractionDigits: 0,
-})
-const counts = new Intl.NumberFormat('zh-CN')
 function format(value: string | number | null, metric: keyof ProfitMetric) {
-  if (value == null) return '—'
-  return (metric === 'segmentCount' ? counts : formatter).format(Number(value))
+  return metric === 'segmentCount' ? formatProfitVolumeCount(value == null ? null : Number(value))
+    : formatProfitVolumeAmount(value, true)
 }
 watch([() => props.scope, retry], async ([scope], _old, onCleanup) => {
   const controller = new AbortController()

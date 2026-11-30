@@ -8,7 +8,7 @@ from pymysql import MySQLError
 
 from .comprehensive_analysis import DIMENSIONS
 from .data_source import DataSource
-from .profit_volume import Issuance, IssuanceSnapshot, MAX_RECORDS, SnapshotUnavailable
+from .profit_volume import Issuance, IssuanceSnapshot, MAX_RECORDS, SnapshotUnavailable, Totals
 
 logger = logging.getLogger(__name__)
 DIMENSION_COLUMNS = tuple(dict.fromkeys(column for columns in DIMENSIONS.values() for column in columns))
@@ -62,6 +62,15 @@ class ProfitVolumeMySQLSource:
                     for column, value in zip(DIMENSIONS[dimension], values):
                         dimension_conditions.append(f"BINARY {column} <=> %s")
                         dimension_params.append(value)
+                if target is None:
+                    grouped = self.read_summary(cursor, conditions + dimension_conditions,
+                                                [*params, *dimension_params])
+                    if not dimensions and any(
+                        grouped.get((date.fromisoformat(str(day)), "total"), Totals()).records != expected
+                        for day, _, expected in coverage
+                    ):
+                        raise SnapshotUnavailable("盈/冲 MySQL 明细行数与日期覆盖记录不一致。")
+                    return IssuanceSnapshot(batch, covered, (), aggregated=grouped)
                 cursor.execute(
                     "SELECT business_date, issue_id, order_reference, segments, issue_profit_raw, ticket_no, ticket_no_raw, "
                     + ", ".join(DIMENSION_COLUMNS) + " "
@@ -88,3 +97,36 @@ class ProfitVolumeMySQLSource:
         except (MySQLError, RuntimeError, ValueError, ArithmeticError):
             logger.warning("Profit-volume MySQL read failed", exc_info=True)
             raise SnapshotUnavailable("盈/冲 MySQL 数据不可用，请检查同步状态后重试。") from None
+
+
+    @staticmethod
+    def read_summary(cursor, conditions, params):
+        where = " AND ".join(conditions)
+        bucket = ("CASE WHEN issue_profit_raw > 0 THEN 'gain' WHEN issue_profit_raw < 0 THEN 'loss' "
+                  "ELSE 'unclassified' END")
+        grouped = {}
+        for daily in (True, False):
+            day_column = "business_date" if daily else "NULL"
+            group_columns = "business_date, bucket" if daily else "bucket"
+            cursor.execute(
+                f"SELECT {day_column}, {bucket} AS bucket, COUNT(*), "
+                "COALESCE(SUM(segments),0), COALESCE(SUM(issue_profit_raw),0), "
+                "COUNT(*)-COUNT(segments), COUNT(*)-COUNT(issue_profit_raw), "
+                "COUNT(DISTINCT BINARY NULLIF(ticket_no,'')), SUM(CASE WHEN ticket_no IS NULL "
+                "OR ticket_no='' THEN 1 ELSE 0 END), MIN(segments), MIN(CHAR_LENGTH(issue_id)) "
+                f"FROM bi_issue_profit_volume_sync WHERE {where} GROUP BY {group_columns} WITH ROLLUP",
+                params,
+            )
+            for day, group, records, segments, profit, segment_missing, profit_missing, tickets, unknown, minimum, key_length in cursor.fetchall():
+                if (daily and day is None):
+                    continue
+                if (minimum is not None and minimum < 0) or (key_length is not None and not key_length):
+                    raise SnapshotUnavailable("出票数据存在无效值。")
+                day = date.fromisoformat(str(day)) if day is not None else None
+                amount = Decimal(profit)
+                grouped[day, group or "total"] = Totals(
+                    segments=int(segments), profit=amount, ads_projected_profit=amount,
+                    segment_missing=int(segment_missing), profit_missing=int(profit_missing),
+                    records=int(records), unrecognized_tickets=int(unknown or 0), sql_ticket_count=int(tickets),
+                )
+        return grouped
