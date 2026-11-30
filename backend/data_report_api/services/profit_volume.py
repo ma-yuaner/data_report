@@ -10,9 +10,9 @@ from .comprehensive_detail import parse_detail_filters
 GROUPS = {"gain": "盈利", "loss": "冲量", "total": "整体"}
 MAX_RECORDS = 100_000
 COLUMNS = [
-    {"key": "issueDate", "title": "出票日期", "valueType": "date", "width": 118},
-    {"key": "ticketNumber", "title": "客票号", "valueType": "text", "width": 155},
     {"key": "orderReference", "title": "订单号", "valueType": "text", "width": 200},
+    {"key": "ticketRaw", "title": "票号", "valueType": "text", "width": 165},
+    {"key": "issueDate", "title": "出票日期", "valueType": "date", "width": 118},
     {"key": "segmentCount", "title": "航段数", "valueType": "count", "width": 106},
     {"key": "presaleProfit", "title": "售前利润（元）", "valueType": "text", "width": 155},
 ]

@@ -30,9 +30,8 @@ const total = ref<ProfitMetric>()
 const rows = ref<(ProfitMetric & {value: string; label: string})[]>([])
 const detailData = ref<ComprehensiveDetailData & { ticketCount: number; unrecognizedTicketRecords: number }>()
 const detailColumns = [
-  { key: 'ticketNumber', title: '客票号', fixed: 'left' as const, width: 155 },
-  { key: 'ticketRaw', title: '源票号', width: 165 },
-  { key: 'orderReference', title: '订单号', width: 145 },
+  { key: 'orderReference', title: '订单号', fixed: 'left' as const, width: 180 },
+  { key: 'ticketRaw', title: '票号', width: 165 },
   ...[['ota_cname','平台'],['ota_site_cname','站点'],['airline_code','航司'],['ticket_product_raw','产品'],
     ['policy_operator','政策员'],['supplier_name','供应商'],['gds_code','GDS']]
     .map(([key,title]) => ({key,title,width:110})),
