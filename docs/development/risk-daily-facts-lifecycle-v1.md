@@ -41,7 +41,7 @@
 ### 部署顺序
 
 1. 应用API/Web可先按现有普通发布流程更新；只读日事实兼容已存在两张prepared表，不必等待历史回补。部署后选择1—5与3—5，已有成功日期结论应保持一致，1/2缺日独立提示。
-2. ETL拉取新发布后，由部署人在既有目标库执行`data_pipelines/src/ddl/risk-lifecycle-v1.sql`五表DDL。现有目录/结果不清空，DDL不等于已回补。
+2. ETL拉取新发布后，由部署人在既有目标库执行`etl_scripts/automation/risk_sql/ddl/risk-lifecycle-v1.sql`五表DDL。现有目录/结果不清空，DDL不等于已回补。
 3. 按ETL`docs/business/air_ticketing/risk-lifecycle-v1.md`先运行绝对路径`--check-schema`，成功退出0后，把原DolphinScheduler节点替换为新lifecycle入口，每5分钟调度，历史起点显式按实际需要填写。不要并列运行新旧发布节点。
 4. 验证报告status/exitcode、publishedDays包含窗口日、pendingDays与oldestPendingAt趋势，抽查历史发生变化才新增版本、不变只更新检查时间；失败旧成功事实保留。五分钟是触发间隔，整轮性能需Worker实测。
 

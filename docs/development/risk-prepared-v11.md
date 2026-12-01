@@ -25,7 +25,7 @@
 ## 上线顺序（部署人执行，不能只更新API）
 
 1. 保留216/247各自本地改动，确认216的sibebid_config与247应用MYSQL配置指向同一已批准目标，不只核对库名。目标必须sibebid，源ERP与目标不得同库同连接。
-2. 先由数据库部署人执行 `data_pipelines/src/ddl/risk-prepared-v11.sql`（应用相同副本docs/sql/risk-prepared-v11.sql），只创建两张专用正式表；ETL/应用均不自动建表。旧表不ALTER、不清库、不删卷。执行后check-schema验证主键、类型、长度和InnoDB，CREATE IF NOT EXISTS不是兼容性证明。
+2. 先由数据库部署人执行 `etl_scripts/automation/risk_sql/ddl/risk-prepared-v11.sql`（应用相同副本docs/sql/risk-prepared-v11.sql），只创建两张专用正式表；ETL/应用均不自动建表。旧表不ALTER、不清库、不删卷。执行后check-schema验证主键、类型、长度和InnoDB，CREATE IF NOT EXISTS不是兼容性证明。
 3. 216原ETL仓库更新main，按以下绝对入口先预览，再检查，再执行显式日期；不要使用系统python3.6，也不升级系统依赖。
 
 ```bash
