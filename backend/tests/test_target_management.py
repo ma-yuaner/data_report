@@ -400,7 +400,7 @@ def test_platform_dashboard_defaults_to_configured_and_searches_current_scope(mo
             "profit": None, "lossAmount": None, "dataThroughDate": None,
         },
     ]
-    monkeypatch.setattr(instance, "_platform_progress_rows", lambda *_args: list(dashboard_rows))
+    monkeypatch.setattr(instance, "_platform_progress_rows", lambda *_args, comparison_days=None: list(dashboard_rows))
     user = {"permissions": ["business_config.target_progress.view"]}
 
     default_result = instance.progress_dashboard(
