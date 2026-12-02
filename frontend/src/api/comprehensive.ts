@@ -2,6 +2,7 @@ import { http, type ApiEnvelope } from './http'
 
 export type BusinessKey = 'issue' | 'refund' | 'change' | 'ancillary'
 export type DimensionKey = 'platform' | 'site' | 'airline' | 'product' | 'policy' | 'supplier' | 'gds'
+export type ComprehensiveDimensionKey = DimensionKey | 'passengerType' | 'cabinClass'
 export type ComparisonSortKey = 'segments' | 'profit'
 export interface Metric {
   count: number | null
@@ -25,6 +26,7 @@ export interface ComprehensiveData {
   source: string
   available: boolean
   extendedFiltersReady?: boolean
+  issueFiltersReady?: boolean
   error: string
   period: { startDate: string; endDate: string }
   coverage: { missingDays: string[]; availableDays: string[]; updatedAt: string }
@@ -32,7 +34,7 @@ export interface ComprehensiveData {
   totalProfit: string | null
   trend: { period: string; metrics: Metrics; totalProfit: string | null }[]
   comparison: DimensionRow[]
-  options: Record<DimensionKey, { label: string; value: string }[]>
+  options: Record<ComprehensiveDimensionKey, { label: string; value: string }[]>
   notes: string[]
 }
 export interface FilterScope {
@@ -46,7 +48,10 @@ export interface FilterScope {
   policy: string
   supplier: string
   gds: string
+  passengerType?: string
+  cabinClass?: string
 }
+export const isIssueScope = (scope: FilterScope) => Boolean(scope.passengerType || scope.cabinClass)
 export type ComprehensiveDetailValueType = 'text' | 'date' | 'datetime' | 'count' | 'money'
 export interface ComprehensiveDetailColumn {
   key: string
@@ -79,13 +84,13 @@ export interface ComprehensiveDiagnosisData {
   }
   notes: string[]
 }
-export async function fetchComprehensive(scope: FilterScope, groupBy: DimensionKey, sortBy: ComparisonSortKey = 'segments'): Promise<ComprehensiveData> {
+export async function fetchComprehensive(scope: FilterScope, groupBy: ComprehensiveDimensionKey, sortBy: ComparisonSortKey = 'segments'): Promise<ComprehensiveData> {
   const { preset: _preset, ...params } = scope
   const response = await http.get<ApiEnvelope<ComprehensiveData>>('/v1/analysis/comprehensive', { params: { ...params, groupBy, sortBy } })
   if (!response.data.success) throw new Error(response.data.message)
   return response.data.data
 }
-export async function fetchComprehensiveDiagnosis(scope: FilterScope, groupBy: DimensionKey): Promise<ComprehensiveDiagnosisData> {
+export async function fetchComprehensiveDiagnosis(scope: FilterScope, groupBy: ComprehensiveDimensionKey): Promise<ComprehensiveDiagnosisData> {
   const { preset: _preset, ...params } = scope
   const response = await http.get<ApiEnvelope<ComprehensiveDiagnosisData>>('/v1/analysis/comprehensive/diagnosis', { params: { ...params, groupBy } })
   if (!response.data.success) throw new Error(response.data.message)

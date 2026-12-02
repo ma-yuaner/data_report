@@ -12,25 +12,26 @@
         <DateRangeField v-model:start="draft.startDate" v-model:end="draft.endDate" :disabled="loading" @change="draft.preset = 'custom'" />
       </template>
         <label v-for="dimension in dimensions" :key="dimension.key"><span>{{ dimension.label }}<small v-if="dimension.key === 'product'">平台内原值</small></span>
-          <a-select v-model:value="draft[dimension.key]" :aria-label="dimension.label + '筛选'" :options="filterOptions(dimension.key)" show-search option-filter-prop="label" :disabled="loading || (['supplier', 'gds'].includes(dimension.key) && !data?.extendedFiltersReady)" />
+          <a-select v-model:value="draft[dimension.key]" :aria-label="dimension.label + '筛选'" :options="filterOptions(dimension.key)" show-search option-filter-prop="label" :disabled="loading || !dimensionReady(dimension.key)" />
         </label>
       <template #actions>
         <div><a-button data-telemetry-code="comprehensive-filter-reset" data-telemetry-name="重置筛选" :disabled="loading" @click="resetFilters"><UndoOutlined />重置</a-button><a-button type="primary" data-telemetry-code="comprehensive-filter-query" data-telemetry-name="应用筛选" data-telemetry-event="filter_apply" :loading="loading" @click="applyFilters"><SearchOutlined />查询</a-button></div>
       </template>
       <template #footer>
       <a-alert v-if="rangeError" class="range-error" type="error" show-icon :message="rangeError" />
+      <a-alert v-if="data?.available && !data.issueFiltersReady" class="range-error" type="info" show-icon message="所选日期尚未同步乘客类型和舱等" />
       <a-alert v-if="data?.available && !data.extendedFiltersReady" class="range-error" type="info" show-icon message="供应商与GDS筛选待数据升级" description="所选日期须完成V3汇总及同步后启用；GDS须取最终出票系统，不以原预定系统代替。现有筛选仍可使用。" />
       </template>
     </FilterPanel>
     <div class="applied-scope"><strong>{{ applied.startDate }} 至 {{ applied.endDate }}</strong>
-      <div><a-tag v-if="!scopeItems.length" color="blue">全部范围</a-tag><a-tag v-for="item in scopeItems" :key="item.key" color="blue" :closable="!loading" @close="removeDimension(item.key)">{{ item.label }}：{{ optionLabel(item.key, applied[item.key]) }}</a-tag></div>
+      <div><a-tag v-if="isIssueScope(applied)" color="blue">出票范围</a-tag><a-tag v-if="!scopeItems.length" color="blue">全部范围</a-tag><a-tag v-for="item in scopeItems" :key="item.key" color="blue" :closable="!loading" @close="removeDimension(item.key)">{{ item.label }}：{{ optionLabel(item.key, applied[item.key]) }}</a-tag></div>
     </div>
     <a-alert v-if="error" class="range-error" type="error" show-icon :message="error" />
     <a-alert v-if="hasMissingProfit" class="range-error" type="warning" show-icon message="所选范围存在缺失利润；完整利润和合计显示为 —，已知金额不冒充完整利润。" />
     <a-spin :spinning="loading" tip="正在读取MySQL ADS数据">
       <div class="summary-grid">
-        <section class="summary-total" :data-total-profit="data?.totalProfit ?? undefined"><span>总业务估算利润</span><strong>{{ money(data?.totalProfit) }}<em v-if="data?.totalProfit != null">元</em></strong><p>出票 + 退票 + 改签 + 增值</p><small>CNY · 不含风控核对区重复汇总</small></section>
-        <section v-for="business in businesses" :key="business.key" class="business-card" :style="{ '--business-color': business.color }">
+        <section class="summary-total" :data-total-profit="data?.totalProfit ?? undefined"><span>总业务估算利润</span><strong>{{ money(data?.totalProfit) }}<em v-if="data?.totalProfit != null">元</em></strong><p>{{ isIssueScope(applied) ? "当前筛选仅含出票" : "出票 + 退票 + 改签 + 增值" }}</p><small>CNY · 不含风控核对区重复汇总</small></section>
+        <section v-for="business in activeBusinesses" :key="business.key" class="business-card" :style="{ '--business-color': business.color }">
           <div class="business-heading">{{ business.label }}利润</div><strong :class="{ negative: isNegative(metric(business.key)?.profit) }" :data-profit="metric(business.key)?.profit ?? undefined">{{ money(metric(business.key)?.profit) }}<em v-if="metric(business.key)?.profit != null">元</em></strong>
           <div class="business-count"><span>{{ business.countLabel }}</span><b :data-count="metric(business.key)?.count ?? undefined">{{ count(metric(business.key)?.count) }}</b></div>
           <div v-if="business.key === 'issue'" class="business-count segment-count"><span>航段数</span><b :data-segment-count="metric(business.key)?.segmentCount ?? undefined">{{ count(metric(business.key)?.segmentCount) }}</b></div>
@@ -89,7 +90,7 @@
                 </div>
                 <a-alert class="diagnosis-insight" type="warning" show-icon message="数据诊断提示" :description="diagnosisInsight" />
                 <div class="diagnosis-business-grid">
-                  <section v-for="business in businesses" :key="business.key" :style="{ '--business-color': business.color }">
+                  <section v-for="business in diagnosisBusinesses" :key="business.key" :style="{ '--business-color': business.color }">
                     <div><strong>{{ business.label }}</strong><span>{{ count(diagnosisData.current.metrics[business.key].count) }} 票<template v-if="business.key === 'issue'"> · {{ count(diagnosisData.current.metrics.issue.segmentCount) }} 航段</template></span></div>
                     <b :class="{ negative: isNegative(diagnosisData.current.metrics[business.key].profit) }">{{ money(diagnosisData.current.metrics[business.key].profit) }} 元</b>
                     <p>上期 {{ count(diagnosisData.previous.metrics[business.key].count) }} 票 · {{ money(diagnosisData.previous.metrics[business.key].profit) }} 元</p>
@@ -168,7 +169,7 @@ import DateRangeField from '@/components/DateRangeField.vue'
 import ComprehensiveDetailDownloadDialog from '@/components/ComprehensiveDetailDownloadDialog.vue'
 import type { TableProps } from 'ant-design-vue'
 import BaseChart from '@/components/BaseChart.vue'
-import { fetchComprehensive, fetchComprehensiveDiagnosis, fetchComprehensiveDetails, type BusinessKey, type ComparisonSortKey, type ComprehensiveData, type ComprehensiveDiagnosisData, type ComprehensiveDetailData, type ComprehensiveDetailRow, type ComprehensiveDetailValueType, type DimensionKey, type DimensionRow, type FilterScope } from '@/api/comprehensive'
+import { fetchComprehensive, fetchComprehensiveDiagnosis, fetchComprehensiveDetails, isIssueScope, type BusinessKey, type ComparisonSortKey, type ComprehensiveData, type ComprehensiveDiagnosisData, type ComprehensiveDetailData, type ComprehensiveDetailRow, type ComprehensiveDetailValueType, type ComprehensiveDimensionKey as DimensionKey, type DimensionRow, type FilterScope } from '@/api/comprehensive'
 import { useAuthStore } from '@/stores/auth'
 import { useComprehensiveExportStore } from '@/stores/comprehensiveExports'
 
@@ -182,13 +183,19 @@ const businesses: { key: BusinessKey; label: string; countLabel: string; color: 
   { key: 'change', label: '改签', countLabel: '改签数', color: '#8570cf' },
   { key: 'ancillary', label: '增值', countLabel: '增值购买数', color: '#3aada0' },
 ]
-const businessOptions = businesses.map(business => ({ label: `${business.label}宽表`, value: business.key }))
-const dailyBusinessOptions = [{ label: '全部业务', value: '' }, ...businesses.map(business => ({ label: business.label, value: business.key }))]
-const dimensions: { key: DimensionKey; label: string }[] = [{ key: 'platform', label: '平台' }, { key: 'site', label: '站点' }, { key: 'airline', label: '航司' }, { key: 'product', label: '产品' }, { key: 'policy', label: '政策员' }, { key: 'supplier', label: '供应商' }, { key: 'gds', label: 'GDS系统' }]
+const businessOptions = computed(() => businesses.filter(b => !isIssueScope(drawerFilterScope.value) || b.key === 'issue').map(business => ({ label: `${business.label}宽表`, value: business.key })))
+const dailyBusinessOptions = computed(() => isIssueScope(drawerFilterScope.value) ? [{ label: '出票', value: 'issue' }] : [{ label: '全部业务', value: '' }, ...businesses.map(business => ({ label: business.label, value: business.key }))])
+const dimensions: { key: DimensionKey; label: string }[] = [{ key: 'platform', label: '平台' }, { key: 'site', label: '站点' }, { key: 'airline', label: '航司' }, { key: 'product', label: '产品' }, { key: 'policy', label: '政策员' }, { key: 'supplier', label: '供应商' }, { key: 'gds', label: 'GDS系统' }, { key: 'passengerType', label: '乘客类型' }, { key: 'cabinClass', label: '舱等' }]
+const issueDimensions: DimensionKey[] = ['passengerType', 'cabinClass']
+const groupDimensions = dimensions.filter(dimension => !issueDimensions.includes(dimension.key))
+function dimensionReady(key: DimensionKey) {
+  if (issueDimensions.includes(key)) return Boolean(data.value?.issueFiltersReady)
+  return !['supplier', 'gds'].includes(key) || Boolean(data.value?.extendedFiltersReady)
+}
 const periodOptions = [{ label: '今日', value: 'today' }, { label: '昨日', value: 'yesterday' }, { label: '本月', value: 'month' }, { label: '本年', value: 'year' }, { label: '自定义', value: 'custom' }]
 // Calendar dates always use the company's UTC+8 business timezone.
 function businessToday() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) }
-function todayScope(): FilterScope { const day = businessToday(); return { preset: 'today', startDate: day, endDate: day, platform: '', site: '', airline: '', product: '', policy: '', supplier: '', gds: '' } }
+function todayScope(): FilterScope { const day = businessToday(); return { preset: 'today', startDate: day, endDate: day, platform: '', site: '', airline: '', product: '', policy: '', supplier: '', gds: '', passengerType: '', cabinClass: '' } }
 const draft = ref<FilterScope>(todayScope())
 const applied = ref<FilterScope>({ ...draft.value })
 const groupDimension = ref<DimensionKey>('platform')
@@ -202,10 +209,12 @@ let requestId = 0
 const available = computed(() => Boolean(data.value?.available))
 const metric = (key: BusinessKey) => data.value?.metrics[key]
 const hasPending = computed(() => JSON.stringify(draft.value) !== JSON.stringify(applied.value))
+const activeBusinesses = computed(() => businesses.filter(b => !isIssueScope(applied.value) || b.key === 'issue'))
+const diagnosisBusinesses = computed(() => businesses.filter(b => !isIssueScope(diagnosisScope.value) || b.key === 'issue'))
 const scopeItems = computed(() => dimensions.filter(d => applied.value[d.key]))
 const hasMissingProfit = computed(() => businesses.some(b => (metric(b.key)?.profitMissingCount || 0) > 0))
 const groupLabel = computed(() => dimensions.find(d => d.key === groupDimension.value)!.label)
-const dimensionOptions = computed(() => dimensions.filter(d => data.value?.extendedFiltersReady || !['supplier', 'gds'].includes(d.key)).map(d => ({ label: '按' + d.label, value: d.key })))
+const dimensionOptions = computed(() => groupDimensions.filter(d => dimensionReady(d.key)).map(d => ({ label: '按' + d.label, value: d.key })))
 const formatter = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const money = (amount: string | number | null | undefined) => amount == null ? '—' : formatter.format(Number(amount))
 const count = (amount: number | null | undefined) => amount == null ? '—' : new Intl.NumberFormat('zh-CN').format(amount)
@@ -221,7 +230,7 @@ const filterOptions = (key: DimensionKey) => [
   ...(key === 'policy' ? [teamFiveOption] : []),
   ...(data.value?.options[key] || []),
 ]
-function optionLabel(key: DimensionKey, value: string) { return filterOptions(key).find(o => o.value === value)?.label || JSON.parse(value).filter(Boolean).join(' · ') || '未知' }
+function optionLabel(key: DimensionKey, value?: string) { if (!value) return ''; return filterOptions(key).find(o => o.value === value)?.label || JSON.parse(value).filter(Boolean).join(' · ') || '未知' }
 function scopeText(scope: FilterScope) { return dimensions.filter(dimension => scope[dimension.key]).map(dimension => `${dimension.label}：${optionLabel(dimension.key, scope[dimension.key])}`).join(' · ') || '全部范围' }
 
 type WorkspaceView = 'diagnosis' | 'daily' | 'detail'
@@ -262,7 +271,7 @@ const diagnosisGroup = ref<DimensionKey>('platform')
 const diagnosisPage = ref(1)
 const diagnosisTitle = ref('经营诊断')
 let diagnosisRequestId = 0
-const diagnosisGroupOptions = computed(() => dimensions.filter(dimension => !diagnosisScope.value[dimension.key] && (data.value?.extendedFiltersReady || !['supplier', 'gds'].includes(dimension.key))).map(dimension => ({ label: '按' + dimension.label, value: dimension.key })))
+const diagnosisGroupOptions = computed(() => groupDimensions.filter(dimension => !diagnosisScope.value[dimension.key] && dimensionReady(dimension.key)).map(dimension => ({ label: '按' + dimension.label, value: dimension.key })))
 const diagnosisScopeText = computed(() => dimensions.filter(dimension => diagnosisScope.value[dimension.key]).map(dimension => `${dimension.label}：${optionLabel(dimension.key, diagnosisScope.value[dimension.key])}`).join(' → ') || '全部范围')
 const diagnosisRows = computed(() => [...(diagnosisData.value?.current.comparison || [])].sort((left, right) => {
   if (left.totalProfit == null) return right.totalProfit == null ? left.name.localeCompare(right.name, 'zh-CN') : 1
@@ -338,7 +347,7 @@ function removeDimension(key: DimensionKey) { draft.value = { ...applied.value, 
 function changeGroup() { void load({ ...applied.value }) }
 function changeSort() { void load({ ...applied.value }) }
 function nextDiagnosisGroup(scope: FilterScope, fallback: DimensionKey) {
-  return dimensions.find(dimension => !scope[dimension.key] && (data.value?.extendedFiltersReady || !['supplier', 'gds'].includes(dimension.key)))?.key || fallback
+  return groupDimensions.find(dimension => !scope[dimension.key] && dimensionReady(dimension.key))?.key || fallback
 }
 async function loadDiagnosis() {
   const id = ++diagnosisRequestId
@@ -376,26 +385,26 @@ function continueDiagnosis(row: DimensionRow) {
 }
 const comparisonColumns = computed(() => [
   { title: groupLabel.value, key: 'name', width: 170, fixed: 'left' as const },
-  ...businesses.map(b => ({ title: b.key === 'issue' ? '出票利润 / 票数 / 航段 / 单段利润' : b.label + '利润 / 票数', key: b.key, width: b.key === 'issue' ? 235 : 165 })),
+  ...activeBusinesses.value.map(b => ({ title: b.key === 'issue' ? '出票利润 / 票数 / 航段 / 单段利润' : b.label + '利润 / 票数', key: b.key, width: b.key === 'issue' ? 235 : 165 })),
   { title: '合计利润', key: 'total', width: 145 },
   { title: '继续分析', key: 'action', width: 160, fixed: 'right' as const },
 ])
 const diagnosisColumns = computed(() => [
   { title: dimensions.find(dimension => dimension.key === diagnosisGroup.value)?.label || '维度', key: 'name', width: 170, fixed: 'left' as const },
-  ...businesses.map(business => ({ title: business.key === 'issue' ? '出票利润 / 票数 / 航段 / 单段利润' : business.label + '利润 / 票数', key: business.key, width: business.key === 'issue' ? 235 : 155 })),
+  ...diagnosisBusinesses.value.map(business => ({ title: business.key === 'issue' ? '出票利润 / 票数 / 航段 / 单段利润' : business.label + '利润 / 票数', key: business.key, width: business.key === 'issue' ? 235 : 155 })),
   { title: '合计利润', key: 'total', width: 140 },
   { title: '下钻', key: 'action', width: 170, fixed: 'right' as const },
 ])
 const trendOption = computed<EChartsCoreOption>(() => ({
-  animation: false, color: businesses.map(b => b.color), tooltip: { trigger: 'axis', valueFormatter: (value: number) => money(value) + ' 元' },
+  animation: false, color: activeBusinesses.value.map(b => b.color), tooltip: { trigger: 'axis', valueFormatter: (value: number) => money(value) + ' 元' },
   legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 8 }, grid: { left: 60, right: 18, top: 48, bottom: 36 },
   xAxis: { type: 'category', data: data.value?.trend.map(row => row.period) || [] }, yAxis: { type: 'value', name: '利润 / 元' },
-  series: [...businesses.map(b => ({ name: b.label, type: 'bar' as const, barMaxWidth: 18, data: data.value?.trend.map(row => chartNumber(row.metrics[b.key].profit)) || [] })), { name: '合计', type: 'line', connectNulls: false, itemStyle: { color: '#263d63' }, data: data.value?.trend.map(row => chartNumber(row.totalProfit)) || [] }],
+  series: [...activeBusinesses.value.map(b => ({ name: b.label, type: 'bar' as const, barMaxWidth: 18, data: data.value?.trend.map(row => chartNumber(row.metrics[b.key].profit)) || [] })), { name: '合计', type: 'line', connectNulls: false, itemStyle: { color: '#263d63' }, data: data.value?.trend.map(row => chartNumber(row.totalProfit)) || [] }],
 }))
 const compositionOption = computed<EChartsCoreOption>(() => ({
   animation: false, tooltip: { trigger: 'axis', valueFormatter: (value: number) => money(value) + ' 元' },
-  grid: { left: 45, right: 25, top: 28, bottom: 35 }, xAxis: { type: 'value' }, yAxis: { type: 'category', inverse: true, data: businesses.map(b => b.label) },
-  series: [{ type: 'bar', barMaxWidth: 18, data: businesses.map(b => ({ value: chartNumber(metric(b.key)?.profit), itemStyle: { color: b.color, borderRadius: 3 } })) }],
+  grid: { left: 45, right: 25, top: 28, bottom: 35 }, xAxis: { type: 'value' }, yAxis: { type: 'category', inverse: true, data: activeBusinesses.value.map(b => b.label) },
+  series: [{ type: 'bar', barMaxWidth: 18, data: activeBusinesses.value.map(b => ({ value: chartNumber(metric(b.key)?.profit), itemStyle: { color: b.color, borderRadius: 3 } })) }],
 }))
 const drawerLoading = ref(false)
 const drawerError = ref('')
@@ -408,12 +417,12 @@ const downloadDialogOpen = ref(false)
 let drawerRequestId = 0
 async function openDailySummary(scope: FilterScope, title: string, business?: BusinessKey, cached?: ComprehensiveData, group: DimensionKey = groupDimension.value, resetNavigation = false) {
   const id = ++drawerRequestId
-  drawerBusiness.value = business || ''
+  drawerBusiness.value = isIssueScope(scope) ? 'issue' : business || ''
   drawerData.value = cached
   drawerError.value = cached?.error || ''
   drawerLoading.value = !cached
   drawerFilterScope.value = { ...scope }
-  drawerTitle.value = title
+  drawerTitle.value = isIssueScope(scope) ? title.replace('出退改增', '出票') : title
   drawerScope.value = scopeText(scope)
   showWorkspace('daily', resetNavigation)
   if (cached) return

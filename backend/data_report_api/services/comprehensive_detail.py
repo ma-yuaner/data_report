@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from .comprehensive_analysis import BUSINESSES, DIMENSIONS, TEAM_FIVE_FILTER, TEAM_FIVE_OPERATORS
+from .comprehensive_analysis import BUSINESSES, COMPREHENSIVE_DIMENSIONS, ISSUE_DIMENSIONS, TEAM_FIVE_FILTER, TEAM_FIVE_OPERATORS
 from ..shared.periods import parse_analysis_period
 from .data_source import DataSource
 
@@ -68,6 +68,8 @@ DETAIL_SPECS = {
         columns=(
             column("issueDate", "出票日期", "DATE(src.operator_date)", "date", 115, raw=True),
             column("otaOrderNo", "OTA订单号", "ota_order_no", width=150),
+            column("passengerType", "乘客类型", "passenger_type_desc", width=110),
+            column("cabinClass", "舱等", "cabin_class", width=120),
             column("otaName", "OTA平台名称", "ota_cname", width=125),
             column("siteName", "站点名称", "ota_site_cname", width=150),
             column("airline", "航司", "air_line", width=85),
@@ -192,7 +194,7 @@ BUSINESS_LABELS = {
 
 def parse_detail_filters(filters: dict[str, str | None]) -> dict[str, list[str | None]]:
     result: dict[str, list[str | None]] = {}
-    for key, fields in DIMENSIONS.items():
+    for key, fields in COMPREHENSIVE_DIMENSIONS.items():
         token = filters.get(key)
         if not token:
             continue
@@ -233,6 +235,8 @@ def build_detail_queries(
     page_size: int,
     segment_profit_order: str | None = None,
 ) -> tuple[str, str, list[str], list[Any]]:
+    if business != "issue" and any(key in filters for key in ISSUE_DIMENSIONS):
+        raise ValueError("乘客类型和舱等筛选仅适用于出票明细")
     spec = DETAIL_SPECS[business]
     table = f"{database}.{spec.table}"
     conditions = [f"src.{spec.time_field}>=%s", f"src.{spec.time_field}<%s"]
@@ -255,6 +259,8 @@ def build_detail_queries(
         "policy": ((f"src.{spec.policy_field}", 0),),
         "supplier": (("src.supplier_name" if business == "issue" else "src.supplier_cname", 0),),
         "gds": (("src.analysis_gds_code", 0),),
+        "passengerType": (("src.passenger_type_desc", 0),),
+        "cabinClass": (("src.cabin_class", 0),),
     }
     for key, expressions in mappings.items():
         if key not in filters:

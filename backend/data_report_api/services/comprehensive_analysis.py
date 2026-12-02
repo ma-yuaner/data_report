@@ -26,13 +26,20 @@ DIMENSIONS = {
     "supplier": ("supplier_name",),
     "gds": ("gds_code",),
 }
+ISSUE_DIMENSIONS = {
+    "passengerType": ("passenger_type_desc",),
+    "cabinClass": ("cabin_class",),
+}
+COMPREHENSIVE_DIMENSIONS = {**DIMENSIONS, **ISSUE_DIMENSIONS}
+
+
 COLUMNS = (
     "row_key", "dt", "business_date", "row_type", "business_type", "ota_code", "ota_cname",
     "ota_site_code", "ota_site_cname", "airline_code", "ticket_product_raw", "business_count",
     "segment_count", "segment_missing_count", "known_profit_cny", "estimated_profit_cny",
     "profit_missing_count", "source_row_count", "metric_version", "etl_run_id", "etl_updated_at",
     "policy_operator",
-    "supplier_name", "gds_code",
+    "supplier_name", "gds_code", "passenger_type_desc", "cabin_class",
 )
 SORT_FIELDS = ("segments", "profit")
 MAX_ROWS = 1_000_000
@@ -57,7 +64,7 @@ NOTES = [
 
 
 def dimension_value(row: dict, key: str) -> str:
-    return json.dumps([row.get(field) for field in DIMENSIONS[key]], ensure_ascii=False, separators=(",", ":"))
+    return json.dumps([row.get(field) for field in COMPREHENSIVE_DIMENSIONS[key]], ensure_ascii=False, separators=(",", ":"))
 
 
 def dimension_label(row: dict, key: str) -> str:
@@ -74,6 +81,8 @@ def dimension_label(row: dict, key: str) -> str:
         return str(row.get("supplier_name") or "未知供应商")
     if key == "gds":
         return str(row.get("gds_code") or "未知最终出票GDS")
+    if key in ISSUE_DIMENSIONS:
+        return str(row.get(COMPREHENSIVE_DIMENSIONS[key][0]) or "未知")
     return f"{row.get('ticket_product_raw') or '待补充产品'} · {platform}"
 
 
@@ -140,7 +149,7 @@ def check_snapshot(rows: Iterable[dict], days: list[str]) -> dict:
     for row in rows:
         if row["dt"] not in day_set or row["business_date"] != row["dt"]:
             raise RuntimeError("中间层业务日期与dt不一致，请重新同步")
-        if row["metric_version"] not in ("v1", "v2", "v3") or not row["etl_run_id"] or row["business_type"] not in BUSINESSES:
+        if row["metric_version"] not in ("v1", "v2", "v3", "v4") or not row["etl_run_id"] or row["business_type"] not in BUSINESSES:
             raise RuntimeError("中间层版本或业务运行标记异常，请重新清洗")
         if row["row_type"] not in ("data", "coverage"):
             raise RuntimeError("中间层行类型异常")
@@ -240,7 +249,7 @@ class ComprehensiveAnalysisService:
 
     def analysis(self, start_value=None, end_value=None, group="platform", filters=None, sort="segments"):
         first, last = parse_analysis_period(start_value, end_value)
-        if group not in DIMENSIONS:
+        if group not in COMPREHENSIVE_DIMENSIONS:
             raise ValueError("不支持的分组维度")
         if sort not in SORT_FIELDS:
             raise ValueError("不支持的排序方式")
@@ -248,27 +257,40 @@ class ComprehensiveAnalysisService:
         team_five = filters.get("policy") == TEAM_FIVE_FILTER
         if team_five:
             del filters["policy"]
-        for key in DIMENSIONS:
+        for key in COMPREHENSIVE_DIMENSIONS:
             token = filters.get(key)
             if not token:
                 continue
             try:
                 values = json.loads(token)
-                if not isinstance(values, list) or len(values) != len(DIMENSIONS[key]):
+                if not isinstance(values, list) or len(values) != len(COMPREHENSIVE_DIMENSIONS[key]):
                     raise ValueError
                 if any(value is not None and (not isinstance(value, str) or len(value) > 1000) for value in values):
                     raise ValueError
                 filters[key] = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
             except (ValueError, TypeError):
                 raise ValueError(f"{key}筛选值不合法") from None
+        issue_only = group in ISSUE_DIMENSIONS or any(filters.get(key) for key in ISSUE_DIMENSIONS)
+
+        def scoped_metrics(accumulator):
+            metrics = accumulator.metrics()
+            if issue_only:
+                for business in BUSINESSES[1:]:
+                    metrics[business].update(count=None, segmentCount=None, profit=None, knownProfit=None)
+            return metrics
+
+        def scoped_profit(metrics):
+            return metrics["issue"]["profit"] if issue_only else total_profit(metrics)
+
         days = [(first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1)]
         response = {
             "source": f"MySQL · {self.source.database}.{TABLE_NAME}",
             "available": False, "error": "", "period": {"startDate": first.isoformat(), "endDate": last.isoformat()},
             "coverage": {"missingDays": [], "availableDays": [], "updatedAt": ""},
             "extendedFiltersReady": False,
+            "issueFiltersReady": False,
             "metrics": aggregate([], False), "totalProfit": None, "trend": [], "comparison": [],
-            "options": {key: [] for key in DIMENSIONS},
+            "options": {key: [] for key in COMPREHENSIVE_DIMENSIONS},
             "notes": [*NOTES, f'本次最多读取{self.max_rows:,}条ADS汇总行（含完整性标记），不是订单条数；超限不展示截取总额。'],
         }
         if not QUERY_SLOTS.acquire(blocking=False):
@@ -276,7 +298,7 @@ class ComprehensiveAnalysisService:
             return response
         connection = cursor = None
         started, row_count = perf_counter(), 0
-        extended_ready = True
+        extended_ready = issue_ready = True
         try:
             from pymysql.cursors import SSCursor
             connection = self.source.connect()
@@ -291,10 +313,10 @@ class ComprehensiveAnalysisService:
             overall = MetricAccumulator()
             trend = defaultdict(MetricAccumulator)
             comparison = {}
-            options = {key: {} for key in DIMENSIONS}
+            options = {key: {} for key in COMPREHENSIVE_DIMENSIONS}
 
             def rows():
-                nonlocal row_count, extended_ready
+                nonlocal row_count, extended_ready, issue_ready
                 while True:
                     batch = cursor.fetchmany(FETCH_BATCH_SIZE)
                     if perf_counter() - started > QUERY_BUDGET_SECONDS:
@@ -306,19 +328,25 @@ class ComprehensiveAnalysisService:
                         if row_count > self.max_rows:
                             raise RuntimeError(f'所选范围超过{self.max_rows:,}条ADS汇总行，请缩小时间范围；未截取部分数据冒充总额。')
                         row = dict(zip(COLUMNS, raw))
-                        if row.get('metric_version') != 'v3':
+                        if row.get('metric_version') not in ('v3', 'v4'):
                             extended_ready = False
+                        if row.get('metric_version') != 'v4':
+                            issue_ready = False
                         # Validator consumes the row before it is accumulated below.
                         yield row
                         if row['row_type'] != 'data':
                             continue
                         tokens = {}
-                        for key, fields in DIMENSIONS.items():
+                        for key, fields in COMPREHENSIVE_DIMENSIONS.items():
+                            if key in ISSUE_DIMENSIONS and row['business_type'] != 'issue':
+                                continue
                             values = tuple(row.get(field) for field in fields)
                             if values not in options[key]:
                                 options[key][values] = {'value': dimension_value(row, key), 'label': dimension_label(row, key)}
                             tokens[key] = options[key][values]['value']
-                        if any(filters.get(key) and tokens[key] != filters[key] for key in DIMENSIONS):
+                        if issue_only and row['business_type'] != 'issue':
+                            continue
+                        if any(filters.get(key) and tokens[key] != filters[key] for key in COMPREHENSIVE_DIMENSIONS):
                             continue
                         if team_five and row["policy_operator"] not in TEAM_FIVE_OPERATORS:
                             continue
@@ -334,25 +362,30 @@ class ComprehensiveAnalysisService:
             coverage = check_snapshot(rows(), days)
             response['coverage'] = coverage
             response['extendedFiltersReady'] = extended_ready
+            response['issueFiltersReady'] = issue_ready
             missing = response["coverage"]["missingDays"]
             if missing:
                 response["error"] = f"所选期间有{len(missing)}天尚未生成中间层（如{missing[0]}）。请先回补这些日期，或缩小统计范围；未生成不等于零业务。"
                 return response
             if not extended_ready and (group in ('supplier', 'gds') or filters.get('supplier') or filters.get('gds')):
                 raise RuntimeError('供应商/GDS筛选需要完整V3数据，请先升级字段并重跑同步所选日期；未返回部分统计。')
-            for key in DIMENSIONS:
+            if issue_only and not issue_ready:
+                raise RuntimeError('乘客类型和舱等筛选需要所选日期已完成V4汇总及同步。')
+            for key in COMPREHENSIVE_DIMENSIONS:
+                if key in ISSUE_DIMENSIONS and not issue_ready:
+                    continue
                 if not extended_ready and key in ('supplier', 'gds'):
                     continue
                 response['options'][key] = sorted(options[key].values(), key=lambda item: (item['label'], item['value']))
-            response["metrics"] = overall.metrics()
-            response["totalProfit"] = total_profit(response["metrics"])
+            response["metrics"] = scoped_metrics(overall)
+            response["totalProfit"] = scoped_profit(response["metrics"])
             # Emit zero for genuinely covered days without selected business; missing days never reach here.
             for day in days:
-                metrics = trend[day].metrics()
-                response['trend'].append({'period': day, 'metrics': metrics, 'totalProfit': total_profit(metrics)})
+                metrics = scoped_metrics(trend[day])
+                response['trend'].append({'period': day, 'metrics': metrics, 'totalProfit': scoped_profit(metrics)})
             for token, (label, accumulator) in comparison.items():
-                metrics = accumulator.metrics()
-                response["comparison"].append({"key": token, "value": token, "name": label, "metrics": metrics, "totalProfit": total_profit(metrics)})
+                metrics = scoped_metrics(accumulator)
+                response["comparison"].append({"key": token, "value": token, "name": label, "metrics": metrics, "totalProfit": scoped_profit(metrics)})
             def comparison_sort_key(row):
                 issue = row["metrics"]["issue"]
                 segments = issue["segmentCount"]
@@ -382,7 +415,7 @@ class ComprehensiveAnalysisService:
             logging.getLogger(__name__).exception("MySQL ADS comprehensive analysis failed")
             # Do not expose connection details, SQL diagnostics, or credentials to the browser.
             response.update(available=False, metrics=aggregate([], False), totalProfit=None, trend=[], comparison=[],
-                            options={key: [] for key in DIMENSIONS}, extendedFiltersReady=False)
+                            options={key: [] for key in COMPREHENSIVE_DIMENSIONS}, extendedFiltersReady=False, issueFiltersReady=False)
             response["error"] = str(error) if isinstance(error, RuntimeError) else (
                 '综合分析查询超时或连接中断，请缩小范围后重试；未返回部分统计。'
                 if getattr(error, 'args', ()) and error.args[0] in (2006, 2013, 3024)
