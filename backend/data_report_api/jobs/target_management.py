@@ -410,16 +410,33 @@ class TargetManagementDailyJob:
             )
         return scopes
 
-    def _read_source(self, biz_date: date) -> list[dict[str, Any]]:
+    def _read_source(self, biz_date: date, *, through_date: date | None = None) -> list[dict[str, Any]]:
         import pymysql
 
         connection = self.erp.connect()
         try:
             with connection.cursor(pymysql.cursors.DictCursor) as cursor:
-                cursor.execute(source_daily_sql(self.erp_database), (biz_date, biz_date + timedelta(days=1)))
+                cursor.execute(source_daily_sql(self.erp_database), (biz_date, (through_date or biz_date) + timedelta(days=1)))
                 return [dict(row) for row in cursor.fetchall()]
         finally:
             connection.close()
+
+    def read_segment_totals(
+        self, days: tuple[date, date], scopes: list[Scope],
+    ) -> dict[date, dict[Scope, float]]:
+        """Recalculate target segment metrics without publishing snapshots."""
+        rows_by_date: dict[date, list[dict[str, Any]]] = {}
+        for row in self._read_source(days[0], through_date=days[1]):
+            rows_by_date.setdefault(row["business_date"], []).append(row)
+        totals: dict[date, dict[Scope, float]] = {}
+        for day, rows in rows_by_date.items():
+            day_totals = {}
+            for scope in scopes:
+                segment_field = self._measure_fields(scope)[0]
+                matched = self._rows_for_scope(scope, rows)
+                day_totals[scope] = float(sum((_decimal(row[segment_field]) or ZERO for row in matched), ZERO))
+            totals[day] = day_totals
+        return totals
 
     @staticmethod
     def _rows_for_scope(scope: Scope, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

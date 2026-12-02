@@ -15,7 +15,15 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from ..jobs.target_management import calendar_progress_rate, target_dimension_key
+from ..jobs.target_management import (
+    PLATFORM_DEPARTMENT_CODES,
+    POLICY_EXCLUDED_OPERATORS,
+    SEGMENT_METRICS,
+    Scope,
+    TargetManagementDailyJob,
+    calendar_progress_rate,
+    target_dimension_key,
+)
 from .data_source import DataSource
 from ..time_utils import business_now
 from ..shared.permissions import permission_codes
@@ -25,6 +33,7 @@ from ..shared.target_permissions import MANAGE_PERMISSION, PROGRESS_PERMISSION, 
 LOGGER = logging.getLogger(__name__)
 SCENES = frozenset({"PLATFORM", "GDS", "POLICY"})
 EDIT_STATUSES = frozenset({"DRAFT", "ACTIVE", "PAUSED"})
+POLICY_SAVE_LOCK = "data_report:policy_target_save"
 
 
 class TargetManagementUnavailable(RuntimeError):
@@ -147,6 +156,7 @@ def _change_action(before: dict[str, Any] | None, status: str) -> str:
 
 class TargetManagementService:
     def __init__(self, config: dict[str, Any], source: DataSource | None = None):
+        self.config = config
         mysql_config = dict(config)
         mysql_config["DATA_MODE"] = "mysql"
         self.source = source or DataSource(mysql_config)
@@ -646,9 +656,12 @@ class TargetManagementService:
             with connection.cursor(pymysql.cursors.DictCursor) as cursor:
                 configured = self._dashboard_target_rows(cursor, scene, start, end)
                 public_targets = self._public_rows(scene, period, configured)
-                _, previous_date = self._report_dates(start, end)
-                metric_start = min(start, previous_date) if previous_date else start
+                report_date, previous_date = self._report_dates(start, end)
+                metric_start = min(start, previous_date) if previous_date and scene != "POLICY" else start
                 metric_rows = self._dashboard_metric_rows(cursor, scene, metric_start, end)
+                comparison_days = (
+                    (previous_date, report_date) if previous_date is not None and report_date is not None else None
+                )
                 roster = self._dashboard_roster()
 
                 if scene == "PLATFORM":
@@ -661,9 +674,13 @@ class TargetManagementService:
                             ORDER BY sort_seq, ota_cname, ota_code"""
                     )
                     masters = [dict(row) for row in cursor.fetchall()]
-                    rows = self._platform_progress_rows(period, start, end, masters, public_targets, metric_rows, roster)
+                    rows = self._platform_progress_rows(
+                        period, start, end, masters, public_targets, metric_rows, roster, comparison_days=comparison_days,
+                    )
                     total_scope_count = len(masters)
                 else:
+                    if comparison_days is not None and public_targets:
+                        self._attach_comparison_segments(scene, public_targets, comparison_days)
                     rows = self._configured_progress_rows(scene, period, start, end, public_targets, metric_rows, roster)
                     total_scope_count = len(rows)
 
@@ -841,6 +858,48 @@ class TargetManagementService:
         )
         return [dict(row) for row in cursor.fetchall()]
 
+    @staticmethod
+    def _comparison_scopes(scene: str, target: dict[str, Any]) -> list[Scope]:
+        metric = target["metricCode"]
+        if target["metricVersion"] != "V1" or metric not in SEGMENT_METRICS:
+            return []
+        if scene == "PLATFORM":
+            return [Scope(scene, "", metric, platform_code=target["platformCode"])]
+        department = target["departmentCode"]
+        if scene == "GDS":
+            return [Scope(scene, "", metric, department_code=department, owner_name=target["owner"], gds_code=target["gds"])]
+        leader = target["policyLeaderName"].strip()
+        if (
+            target["policyLeaderUserId"] is None or not leader or leader in POLICY_EXCLUDED_OPERATORS
+            or department not in PLATFORM_DEPARTMENT_CODES.values()
+        ):
+            return []
+        return [
+            Scope(scene, "", metric, department_code=department, policy_leader_name=leader, gds_code=code)
+            for code in target["gdsBreakdown"]
+        ]
+
+    def _attach_comparison_segments(
+        self, scene: str, targets: list[dict[str, Any]], comparison_days: tuple[date, date],
+    ) -> None:
+        target_scopes = [self._comparison_scopes(scene, target) for target in targets]
+        scopes = list(dict.fromkeys(scope for group in target_scopes for scope in group))
+        try:
+            comparison_totals = (
+                TargetManagementDailyJob(self.config).read_segment_totals(comparison_days, scopes) if scopes else {}
+            )
+        except Exception:
+            LOGGER.warning("Target ERP comparison unavailable for %s %s", scene, comparison_days, exc_info=True)
+            comparison_totals = {}
+        for target, group in zip(targets, target_scopes):
+            comparison: dict[date, float | None] = {}
+            for day in comparison_days:
+                totals = comparison_totals.get(day, {})
+                comparison[day] = (
+                    sum(totals[scope] for scope in group) if group and all(scope in totals for scope in group) else None
+                )
+            target["_comparisonSegments"] = comparison
+
     def _dashboard_roster(self) -> dict[int, dict[str, Any]]:
         import pymysql
 
@@ -918,7 +977,8 @@ class TargetManagementService:
         return anchor, anchor - timedelta(days=1)
 
     def _progress_metrics(self, start: date, end: date, metrics: dict[str, list[dict[str, Any]]],
-                          base: dict[str, Any]) -> dict[str, Any]:
+                          base: dict[str, Any], *,
+                          historical_segments: dict[date, float | None] | None = None) -> dict[str, Any]:
         report_date, previous_date = self._report_dates(start, end)
         comparison_metrics = metrics
         if previous_date is not None and previous_date < start:
@@ -947,6 +1007,9 @@ class TargetManagementService:
         if yesterday is None and report_date is not None and base.get("statDate") == _iso(report_date):
             yesterday = base.get("yesterday")
         day_before = self._metric_value(comparison_metrics, segment_code, on_date=previous_date) if previous_date else None
+        if historical_segments is not None:
+            yesterday = historical_segments.get(report_date, yesterday)
+            day_before = historical_segments.get(previous_date, day_before)
         yesterday_profit = self._metric_value(comparison_metrics, "ISSUE_PROFIT", on_date=report_date) if report_date else None
         profit_segment_code = "POLICY_TOTAL_SEGMENT" if base.get("scene") == "policy" else segment_code
         profit_segments = self._metric_value(metrics, profit_segment_code)
@@ -1025,10 +1088,11 @@ class TargetManagementService:
 
     def _platform_progress_rows(self, period: str, start: date, end: date,
                                 masters: list[dict[str, Any]], targets: list[dict[str, Any]],
-                                metric_rows: list[dict[str, Any]], roster: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+                                metric_rows: list[dict[str, Any]], roster: dict[int, dict[str, Any]], *,
+                                comparison_days: tuple[date, date] | None = None) -> list[dict[str, Any]]:
         target_by_code = {str(row["platformCode"]): row for row in targets if row.get("platformCode")}
         metric_index = self._metric_index(metric_rows)
-        result = []
+        bases = []
         for master in masters:
             code = str(master["code"])
             target = target_by_code.get(code)
@@ -1050,8 +1114,16 @@ class TargetManagementService:
                 "platformFullName": str(master["full_name"] or master["name"] or code),
                 "wechatConfigured": bool(employee and employee.get("wechat_id")),
             })
-            result.append(self._progress_metrics(start, end, metric_index.get(code, {}), base))
-        return result
+            bases.append(base)
+        if comparison_days is not None and bases:
+            self._attach_comparison_segments("PLATFORM", bases, comparison_days)
+        return [
+            self._progress_metrics(
+                start, end, metric_index.get(base["platformCode"], {}), base,
+                historical_segments=base.pop("_comparisonSegments", None),
+            )
+            for base in bases
+        ]
 
     def _configured_progress_rows(self, scene: str, period: str, start: date, end: date,
                                   targets: list[dict[str, Any]], metric_rows: list[dict[str, Any]],
@@ -1066,7 +1138,8 @@ class TargetManagementService:
             employee = roster.get(int(owner_id)) if owner_id is not None else None
             base = {**target, "configured": True, "platformFullName": "", "wechatConfigured": bool(employee and employee.get("wechat_id"))}
             scope_metrics = metric_index.get(scope_code, {})
-            progress = self._progress_metrics(start, end, scope_metrics, base)
+            historical_segments = base.pop("_comparisonSegments", None)
+            progress = self._progress_metrics(start, end, scope_metrics, base, historical_segments=historical_segments)
             if scene == "POLICY":
                 breakdown: dict[str, dict[str, Any]] = {}
                 for gds_code, item in (base.get("gdsBreakdown") or {}).items():
@@ -1250,9 +1323,6 @@ class TargetManagementService:
             policy_leader_name = str(people[policy_leader_user_id]["name"])
             owner_name = policy_leader_name
             policy_name = ""
-            supplied_policy_code = _text(values.get("policyGroupCode"), "政策组编码", maximum=100)
-            editing_policy = isinstance(values.get("itemIds"), dict) and bool(values.get("itemIds"))
-            policy_code = supplied_policy_code if editing_policy and not copy_mode and not month_changed else _new_policy_group_code()
 
         try:
             roster_owner = self._roster_owner(owner_user_id)
@@ -1271,10 +1341,16 @@ class TargetManagementService:
 
         import pymysql
         connection = cursor = None
+        policy_lock = False
         try:
             connection = self.source.connect()
-            connection.begin()
             cursor = connection.cursor(pymysql.cursors.DictCursor)
+            if scene == "POLICY":
+                cursor.execute("SELECT GET_LOCK(%s, 5) AS acquired", (POLICY_SAVE_LOCK,))
+                policy_lock = (cursor.fetchone() or {}).get("acquired") == 1
+                if not policy_lock:
+                    raise TargetManagementUnavailable("政策目标正在保存，请稍后重试")
+            connection.begin()
             if scene == "PLATFORM":
                 cursor.execute(
                     f"""SELECT ota_code, ota_cname FROM {self._platforms}
@@ -1308,6 +1384,8 @@ class TargetManagementService:
                 if isinstance(raw_item_ids, dict)
                 else ([int(values["itemId"])] if values.get("itemId") else [])
             )
+            if scene == "POLICY" and copy_mode and requested_item_ids:
+                raise ValueError("复制政策目标不能修改原目标明细")
             source_plan_id: int | None = None
             source_snapshot: dict[str, Any] | None = None
             if requested_item_ids:
@@ -1357,16 +1435,42 @@ class TargetManagementService:
                 )
                 plan_id = int(cursor.lastrowid)
 
-            if scene == "POLICY" and source_snapshot and not month_changed:
-                source_policy_code = str(source_snapshot["items"][0].get("policy_group_code") or "")
-                cursor.execute(
-                    f"""SELECT COUNT(DISTINCT owner_user_id) AS owner_count
-                        FROM {self._table('biz_target_item')}
-                        WHERE plan_id=%s AND policy_group_code=%s AND deleted_at IS NULL""",
-                    (source_plan_id, source_policy_code),
-                )
-                shared_group = int((cursor.fetchone() or {}).get("owner_count") or 0) > 1
-                policy_code = _new_policy_group_code() if shared_group else source_policy_code
+            if scene == "POLICY":
+                if source_snapshot:
+                    source_items = source_snapshot["items"]
+                    source_codes = {item["policy_group_code"] for item in source_items}
+                    source_scopes = {
+                        (item["department_code"], item["owner_user_id"], item["metric_code"], item["metric_version"])
+                        for item in source_items
+                    }
+                    if (
+                        len(source_codes) != 1 or not all(source_codes)
+                        or len(source_scopes) != 1
+                        or {int(item["id"]) for item in source_items} != set(requested_item_ids)
+                    ):
+                        raise ValueError("要编辑的明细必须属于同一个政策组")
+                    source_policy_code = source_codes.pop()
+                    cursor.execute(
+                        f"""SELECT id FROM {self._table('biz_target_item')}
+                            WHERE plan_id=%s AND policy_group_code=%s AND deleted_at IS NULL
+                            FOR UPDATE""",
+                        (source_plan_id, source_policy_code),
+                    )
+                    if {int(item["id"]) for item in cursor.fetchall()} != set(requested_item_ids):
+                        raise ValueError("原目标编号包含其他明细或配置已变化，请刷新后核对")
+                if source_snapshot and not month_changed:
+                    if source_plan_id != plan_id:
+                        raise ValueError("原目标计划已变化，请刷新页面后重试")
+                    policy_code = source_policy_code
+                else:
+                    policy_code = _new_policy_group_code()
+                    cursor.execute(
+                        f"""SELECT 1 FROM {self._table('biz_target_item')}
+                            WHERE policy_group_code=%s LIMIT 1""",
+                        (policy_code,),
+                    )
+                    if cursor.fetchone() is not None:
+                        raise TargetManagementUnavailable("新政策组编号已存在，请重新保存")
 
             entries: list[tuple[str, Decimal, int | None]] = []
             if scene == "POLICY":
@@ -1374,12 +1478,21 @@ class TargetManagementService:
                 if not isinstance(targets, list) or not targets:
                     raise ValueError("请至少配置一个GDS目标")
                 item_ids = values.get("itemIds") if isinstance(values.get("itemIds"), dict) else {}
+                if source_snapshot and not month_changed:
+                    expected_ids = {str(item["gds_code"]): int(item["id"]) for item in source_snapshot["items"]}
+                    if {code: int(item_id) for code, item_id in item_ids.items() if item_id} != expected_ids:
+                        raise ValueError("原政策目标的GDS明细已变化，请刷新后重试")
                 for item in targets:
                     if not isinstance(item, dict):
                         raise ValueError("GDS目标格式不合法")
                     code = _text(item.get("gdsCode"), "GDS", required=True, maximum=32).upper()
                     existing_id = int(item_ids[code]) if item_ids.get(code) else None
                     entries.append((code, _number(item.get("targetValue")), None if month_changed else existing_id))
+                submitted_gds = {entry[0] for entry in entries}
+                if len(submitted_gds) != len(entries):
+                    raise ValueError("同一个GDS只能配置一次")
+                if source_snapshot and not month_changed and not expected_ids.keys() <= submitted_gds:
+                    raise ValueError("请提交原政策目标的全部GDS明细")
             else:
                 existing_id = values.get("itemId")
                 entries.append((gds_code, _number(values.get("targetValue")), None if month_changed else (int(existing_id) if existing_id else None)))
@@ -1579,8 +1692,14 @@ class TargetManagementService:
             LOGGER.exception("Target save failed")
             raise TargetManagementUnavailable("目标保存失败") from error
         finally:
-            if cursor is not None: cursor.close()
-            if connection is not None: connection.close()
+            try:
+                if policy_lock:
+                    cursor.execute("SELECT RELEASE_LOCK(%s)", (POLICY_SAVE_LOCK,))
+            except Exception:
+                LOGGER.exception("Failed to release policy target save lock")
+            finally:
+                if cursor is not None: cursor.close()
+                if connection is not None: connection.close()
 
     def set_deleted(self, user: dict[str, Any], values: dict[str, Any], *, restore: bool = False) -> dict[str, Any]:
         """Soft-delete or restore one logical target (all GDS rows for policy targets)."""

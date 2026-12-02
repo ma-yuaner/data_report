@@ -77,7 +77,8 @@
         :loading="loading"
         :pagination="{ pageSize: 20, showSizeChanger: true, pageSizeOptions: ['20', '50', '100'], showTotal: (total: number) => `共 ${total} 条` }"
         :row-key="(row: TargetProgressRow) => row.id"
-        :scroll="{ x: tableWidth, y: 560 }"
+        :scroll="{ x: tableWidth }"
+        :sticky="{ offsetHeader: 64 }"
         size="small"
       >
         <template #emptyText><a-empty description="当前筛选条件下没有真实数据" /></template>
