@@ -1,7 +1,7 @@
 from __future__ import annotations
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from ..services.business_profit_analysis import BusinessProfitAnalysisService
-from ..services.comprehensive_analysis import ComprehensiveAnalysisService, COMPREHENSIVE_DIMENSIONS
+from ..services.comprehensive_analysis import ComprehensiveAnalysisService, COMPREHENSIVE_DIMENSIONS, DIMENSIONS
 from ..services.comprehensive_detail import ComprehensiveDetailService
 from ..services.comprehensive_export import (
     ComprehensiveExportConflict,
@@ -56,7 +56,7 @@ def register_routes(api: Blueprint) -> None:
                     start_value=request.args.get("startDate"),
                     end_value=request.args.get("endDate"),
                     group=request.args.get("groupBy", "platform"),
-                    filters={key: request.args.get(key) for key in COMPREHENSIVE_DIMENSIONS},
+                    filters={key: request.args.get(key) for key in DIMENSIONS},
                 )
             )
         except ValueError as error:
@@ -70,7 +70,7 @@ def register_routes(api: Blueprint) -> None:
                     start_value=request.args.get("startDate"),
                     end_value=request.args.get("endDate"),
                     business=request.args.get("businessType", ""),
-                    filters={key: request.args.get(key) for key in COMPREHENSIVE_DIMENSIONS},
+                    filters={key: request.args.get(key) for key in DIMENSIONS},
                     page_value=request.args.get("page", "1"),
                     page_size_value=request.args.get("pageSize", "50"),
                     segment_profit_order=request.args.get("segmentProfitOrder"),

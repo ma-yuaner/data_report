@@ -26,6 +26,7 @@
     <div class="applied-scope"><strong>{{ applied.startDate }} 至 {{ applied.endDate }}</strong>
       <div><a-tag v-if="isIssueScope(applied)" color="blue">出票范围</a-tag><a-tag v-if="!scopeItems.length" color="blue">全部范围</a-tag><a-tag v-for="item in scopeItems" :key="item.key" color="blue" :closable="!loading" @close="removeDimension(item.key)">{{ item.label }}：{{ optionLabel(item.key, applied[item.key]) }}</a-tag></div>
     </div>
+    <a-alert v-if="isIssueScope(applied)" class="range-error" type="info" show-icon message="乘客类型和舱等仅用于主页面；下钻与下载沿用原有筛选条件。" />
     <a-alert v-if="error" class="range-error" type="error" show-icon :message="error" />
     <a-alert v-if="hasMissingProfit" class="range-error" type="warning" show-icon message="所选范围存在缺失利润；完整利润和合计显示为 —，已知金额不冒充完整利润。" />
     <a-spin :spinning="loading" tip="正在读取MySQL ADS数据">
@@ -90,7 +91,7 @@
                 </div>
                 <a-alert class="diagnosis-insight" type="warning" show-icon message="数据诊断提示" :description="diagnosisInsight" />
                 <div class="diagnosis-business-grid">
-                  <section v-for="business in diagnosisBusinesses" :key="business.key" :style="{ '--business-color': business.color }">
+                  <section v-for="business in businesses" :key="business.key" :style="{ '--business-color': business.color }">
                     <div><strong>{{ business.label }}</strong><span>{{ count(diagnosisData.current.metrics[business.key].count) }} 票<template v-if="business.key === 'issue'"> · {{ count(diagnosisData.current.metrics.issue.segmentCount) }} 航段</template></span></div>
                     <b :class="{ negative: isNegative(diagnosisData.current.metrics[business.key].profit) }">{{ money(diagnosisData.current.metrics[business.key].profit) }} 元</b>
                     <p>上期 {{ count(diagnosisData.previous.metrics[business.key].count) }} 票 · {{ money(diagnosisData.previous.metrics[business.key].profit) }} 元</p>
@@ -183,8 +184,8 @@ const businesses: { key: BusinessKey; label: string; countLabel: string; color: 
   { key: 'change', label: '改签', countLabel: '改签数', color: '#8570cf' },
   { key: 'ancillary', label: '增值', countLabel: '增值购买数', color: '#3aada0' },
 ]
-const businessOptions = computed(() => businesses.filter(b => !isIssueScope(drawerFilterScope.value) || b.key === 'issue').map(business => ({ label: `${business.label}宽表`, value: business.key })))
-const dailyBusinessOptions = computed(() => isIssueScope(drawerFilterScope.value) ? [{ label: '出票', value: 'issue' }] : [{ label: '全部业务', value: '' }, ...businesses.map(business => ({ label: business.label, value: business.key }))])
+const businessOptions = businesses.map(business => ({ label: `${business.label}宽表`, value: business.key }))
+const dailyBusinessOptions = [{ label: '全部业务', value: '' }, ...businesses.map(business => ({ label: business.label, value: business.key }))]
 const dimensions: { key: DimensionKey; label: string }[] = [{ key: 'platform', label: '平台' }, { key: 'site', label: '站点' }, { key: 'airline', label: '航司' }, { key: 'product', label: '产品' }, { key: 'policy', label: '政策员' }, { key: 'supplier', label: '供应商' }, { key: 'gds', label: 'GDS系统' }, { key: 'passengerType', label: '乘客类型' }, { key: 'cabinClass', label: '舱等' }]
 const issueDimensions: DimensionKey[] = ['passengerType', 'cabinClass']
 const groupDimensions = dimensions.filter(dimension => !issueDimensions.includes(dimension.key))
@@ -210,7 +211,6 @@ const available = computed(() => Boolean(data.value?.available))
 const metric = (key: BusinessKey) => data.value?.metrics[key]
 const hasPending = computed(() => JSON.stringify(draft.value) !== JSON.stringify(applied.value))
 const activeBusinesses = computed(() => businesses.filter(b => !isIssueScope(applied.value) || b.key === 'issue'))
-const diagnosisBusinesses = computed(() => businesses.filter(b => !isIssueScope(diagnosisScope.value) || b.key === 'issue'))
 const scopeItems = computed(() => dimensions.filter(d => applied.value[d.key]))
 const hasMissingProfit = computed(() => businesses.some(b => (metric(b.key)?.profitMissingCount || 0) > 0))
 const groupLabel = computed(() => dimensions.find(d => d.key === groupDimension.value)!.label)
@@ -231,6 +231,10 @@ const filterOptions = (key: DimensionKey) => [
   ...(data.value?.options[key] || []),
 ]
 function optionLabel(key: DimensionKey, value?: string) { if (!value) return ''; return filterOptions(key).find(o => o.value === value)?.label || JSON.parse(value).filter(Boolean).join(' · ') || '未知' }
+function drilldownScope(scope: FilterScope): FilterScope {
+  const { passengerType: _passengerType, cabinClass: _cabinClass, ...rest } = scope
+  return rest
+}
 function scopeText(scope: FilterScope) { return dimensions.filter(dimension => scope[dimension.key]).map(dimension => `${dimension.label}：${optionLabel(dimension.key, scope[dimension.key])}`).join(' · ') || '全部范围' }
 
 type WorkspaceView = 'diagnosis' | 'daily' | 'detail'
@@ -369,7 +373,7 @@ function changeDiagnosisPage(pagination: { current?: number }) {
 }
 function openDiagnosis(row: DimensionRow) {
   const selectedDimension = groupDimension.value
-  diagnosisScope.value = { ...applied.value, [selectedDimension]: row.value }
+  diagnosisScope.value = { ...drilldownScope(applied.value), [selectedDimension]: row.value }
   diagnosisGroup.value = nextDiagnosisGroup(diagnosisScope.value, selectedDimension)
   diagnosisTitle.value = `${row.name} · 经营诊断`
   showWorkspace('diagnosis', true)
@@ -391,7 +395,7 @@ const comparisonColumns = computed(() => [
 ])
 const diagnosisColumns = computed(() => [
   { title: dimensions.find(dimension => dimension.key === diagnosisGroup.value)?.label || '维度', key: 'name', width: 170, fixed: 'left' as const },
-  ...diagnosisBusinesses.value.map(business => ({ title: business.key === 'issue' ? '出票利润 / 票数 / 航段 / 单段利润' : business.label + '利润 / 票数', key: business.key, width: business.key === 'issue' ? 235 : 155 })),
+  ...businesses.map(business => ({ title: business.key === 'issue' ? '出票利润 / 票数 / 航段 / 单段利润' : business.label + '利润 / 票数', key: business.key, width: business.key === 'issue' ? 235 : 155 })),
   { title: '合计利润', key: 'total', width: 140 },
   { title: '下钻', key: 'action', width: 170, fixed: 'right' as const },
 ])
@@ -417,12 +421,12 @@ const downloadDialogOpen = ref(false)
 let drawerRequestId = 0
 async function openDailySummary(scope: FilterScope, title: string, business?: BusinessKey, cached?: ComprehensiveData, group: DimensionKey = groupDimension.value, resetNavigation = false) {
   const id = ++drawerRequestId
-  drawerBusiness.value = isIssueScope(scope) ? 'issue' : business || ''
+  drawerBusiness.value = business || ''
   drawerData.value = cached
   drawerError.value = cached?.error || ''
   drawerLoading.value = !cached
   drawerFilterScope.value = { ...scope }
-  drawerTitle.value = isIssueScope(scope) ? title.replace('出退改增', '出票') : title
+  drawerTitle.value = title
   drawerScope.value = scopeText(scope)
   showWorkspace('daily', resetNavigation)
   if (cached) return
@@ -447,9 +451,9 @@ function openDiagnosisDetail(row: DimensionRow) {
   void openDailySummary(scope, `${row.name} · 出退改增日汇总`, undefined, undefined, diagnosisGroup.value)
 }
 function openDetail(business?: BusinessKey, row?: DimensionRow) {
-  const scope = { ...applied.value, ...(row ? { [groupDimension.value]: row.value } : {}) }
+  const scope = { ...drilldownScope(applied.value), ...(row ? { [groupDimension.value]: row.value } : {}) }
   const title = (row?.name || '当前范围') + ' · ' + (businesses.find(b => b.key === business)?.label || '出退改增') + '日汇总'
-  const cached = row ? undefined : data.value
+  const cached = row || isIssueScope(applied.value) ? undefined : data.value
   void openDailySummary(scope, title, business, cached, groupDimension.value, true)
 }
 const drawerRows = computed(() => drawerData.value?.available ? drawerData.value.trend.flatMap(day => businesses.filter(b => !drawerBusiness.value || b.key === drawerBusiness.value).map(b => ({ key: day.period + b.key, date: day.period, businessKey: b.key, label: b.label, ...day.metrics[b.key] }))) : [])

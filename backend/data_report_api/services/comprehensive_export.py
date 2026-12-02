@@ -20,7 +20,7 @@ from openpyxl.utils import get_column_letter
 
 from ..shared.permissions import PLACEMENT_POLICY_EXPORT_PERMISSION, permission_codes
 from ..time_utils import business_now
-from .comprehensive_analysis import BUSINESSES, COMPREHENSIVE_DIMENSIONS
+from .comprehensive_analysis import BUSINESSES, DIMENSIONS
 from .comprehensive_detail import (
     BUSINESS_LABELS,
     DETAIL_SPECS,
@@ -540,7 +540,7 @@ class ComprehensiveExportService:
         first, last = parse_analysis_period(values.get("startDate"), values.get("endDate"))
         if (last - first).days > 30:
             raise ValueError("宽表导出单次最多31天")
-        filters = parse_detail_filters({key: values.get(key) for key in COMPREHENSIVE_DIMENSIONS})
+        filters = parse_detail_filters({key: values.get(key) for key in DIMENSIONS})
         return business, first, last, filters
 
     def _count(self, business: str, first: date, last: date,
@@ -951,7 +951,7 @@ class ComprehensiveExportService:
 
     def _write_background(self, task: dict[str, Any], output_path: Path) -> None:
         from .resource_governance import ResourceGovernanceService
-        from .smart_analysis import COMPREHENSIVE_DIMENSIONS as SMART_DIMENSIONS, SmartAnalysisService
+        from .smart_analysis import DIMENSIONS as SMART_DIMENSIONS, SmartAnalysisService
 
         task_id = str(task["id"])
         kind = str(task["business_type"])

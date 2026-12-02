@@ -18,16 +18,15 @@ import { Modal, message } from 'ant-design-vue'
 import FormDialog from './FormDialog.vue'
 import FormGrid from './FormGrid.vue'
 import DateRangeField from './DateRangeField.vue'
-import { fetchComprehensiveDetails, isIssueScope, type BusinessKey, type FilterScope } from '@/api/comprehensive'
+import { fetchComprehensiveDetails, type BusinessKey, type FilterScope } from '@/api/comprehensive'
 import { createComprehensiveExport } from '@/api/comprehensiveExport'
 import { useComprehensiveExportStore } from '@/stores/comprehensiveExports'
 
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ scope: FilterScope; scopeLabel: string; business?: BusinessKey | '' }>()
 const store = useComprehensiveExportStore()
-const allBusinessOptions = [{ label: '出票', value: 'issue' }, { label: '退票', value: 'refund' }, { label: '改签', value: 'change' }, { label: '增值', value: 'ancillary' }]
-const businessOptions = computed(() => allBusinessOptions.filter(b => !isIssueScope(props.scope) || b.value === 'issue'))
-const label = (business: BusinessKey) => allBusinessOptions.find(item => item.value === business)?.label || business
+const businessOptions = [{ label: '出票', value: 'issue' }, { label: '退票', value: 'refund' }, { label: '改签', value: 'change' }, { label: '增值', value: 'ancillary' }]
+const label = (business: BusinessKey) => businessOptions.find(item => item.value === business)?.label || business
 const downloadScope = ref<FilterScope>({ ...props.scope })
 const selected = ref<BusinessKey[]>([])
 const busy = ref(false)
@@ -37,7 +36,7 @@ const results = ref<{ business: BusinessKey; message: string }[]>([])
 watch(open, value => {
   if (!value) return
   downloadScope.value = { ...props.scope, preset: 'custom' }
-  selected.value = isIssueScope(props.scope) ? ['issue'] : props.business ? [props.business] : ['issue', 'refund', 'change', 'ancillary']
+  selected.value = props.business ? [props.business] : ['issue', 'refund', 'change', 'ancillary']
   error.value = ''
   results.value = []
 })

@@ -22,7 +22,7 @@ job=etl_scripts/automation/bi_business_profit_dimension_day_etl.py
 "$py" -B "$job" --start-date 2026-01-01 --end-date 2026-12-02 --preview
 ```
 
-备份当前 ADS 和出票同步视图。在写入窗口协调旧任务，避免旧版本重跑覆盖 V4。先确认新列不存在，执行 ETL 仓库 `data_pipelines/src/ddl/ADS/upgrade_business_profit_dimension_v4.sql`。从 `data_pipelines/src/ddl/DWS/business_ticket_product_detail_views.sql` 更新 `lywz.vw_order_issue_ticket_product_year`，其余视图沿用现行定义。先检查结构，成功后执行全量重算。
+备份当前 ADS。在写入窗口协调旧任务，避免旧版本重跑覆盖 V4。先确认新列不存在，执行 ETL 仓库 `data_pipelines/src/ddl/ADS/upgrade_business_profit_dimension_v4.sql`。先检查结构，成功后执行全量重算。
 
 ```bash
 "$py" -B "$job" --start-date 2026-01-01 --end-date 2026-12-02 --check-schema &&
@@ -33,10 +33,10 @@ job=etl_scripts/automation/bi_business_profit_dimension_day_etl.py
 
 ## 3. 同步负责人同步 MySQL（写入）
 
-确认目标库和备份后执行 [MySQL 加列脚本](../sql/comprehensive-passenger-cabin-v4.sql)。在已有同步任务中按字段名加 `passenger_type_desc`、`cabin_class` 两个映射，保留源批次和版本。ADS 从 `lywz.ads_business_profit_dimension_day` 到 `sibebid.bi_business_profit_dimension_day`，按原全量发布机制替换完整结果。V4 行键已变化，同步后应只有新覆盖而无遗留 V3 键。出票宽表从更新后的 `lywz.vw_order_issue_ticket_product_year` 到 `sibebid.bi_order_issue_year`，保留原 MySQL 出票业务日映射。两张表使用同一上游就绪窗口。现行同步平台的任务 ID 和配置需以线上实际实例为准。
+Hive 已完成批次 `3ebb6846-b122-4475-b3e4-e723bf0c3a45`，从 2026-01-01 至 2026-12-02 共 658,374 行，覆盖标记 1,344 行。
 
-## 4. 测试或业务负责人对账（只读）
+执行 [MySQL 加列脚本](../sql/comprehensive-passenger-cabin-v4.sql)，在原同步任务补两个同名字段的映射。源表 `lywz.ads_business_profit_dimension_day`，目标 `sibebid.bi_business_profit_dimension_day`，按现行全量替换方式同步上述 V4 批次，保留数据和覆盖标记。本次只涉及综合分析 ADS。
 
-执行 [组合筛选对账脚本](../sql/comprehensive-passenger-cabin-v4-check.sql)，默认业务日为 2026-12-01，条件为「成人 + 经济舱」。若该日新批次未覆盖，改为已同步且有样本的业务日。先确认 coverage 为 V4 且批次与 Hive 一致，再逐项比较 ADS 与出票明细的行数、已知利润和缺失利润。两边均为零时另选有命中的组合。
+## 4. 验证主页面（只读）
 
-对账通过后发布应用。用有权限的普通账号从综合分析使用同一日期和条件下钻，核对两个明细字段、日汇总及行数，清空条件后复验四业务视图。真实同步、页面和权限验收须留下对应回执。
+运行 [组合筛选核对脚本](../sql/comprehensive-passenger-cabin-v4-check.sql)，先确认 2026-12-01 的覆盖行和批次，再核对「成人 + 经济舱」的 ADS 票数与已知利润。部署后用同日同条件核对主页面，打开原下钻时按原有条件查询。
