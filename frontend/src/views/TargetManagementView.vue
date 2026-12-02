@@ -112,6 +112,10 @@
           <a-descriptions-item v-if="detailRow.deletedAt" label="删除信息">{{ formatDateTimeDisplay(detailRow.deletedAt) }} · {{ detailRow.deletedByName || '未知操作人' }}<span v-if="detailRow.deleteReason"> · {{ detailRow.deleteReason }}</span></a-descriptions-item>
           <a-descriptions-item label="统计口径">{{ detailRow.metric }}（{{ detailRow.metricCode }} / {{ detailRow.metricVersion }}）</a-descriptions-item>
           <a-descriptions-item label="配置说明">{{ detailRow.remark || '未填写' }}</a-descriptions-item>
+          <a-descriptions-item label="创建时间">{{ formatDateTimeDisplay(detailRow.createdAt) }}</a-descriptions-item>
+          <a-descriptions-item label="创建人">{{ detailRow.createdByName || '—' }}</a-descriptions-item>
+          <a-descriptions-item label="最新修改时间">{{ formatDateTimeDisplay(detailRow.updatedAt) }}</a-descriptions-item>
+          <a-descriptions-item label="修改人">{{ detailRow.updatedByName || '—' }}</a-descriptions-item>
         </a-descriptions>
       </template>
     </a-drawer>

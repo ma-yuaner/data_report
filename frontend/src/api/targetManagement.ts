@@ -91,6 +91,10 @@ export interface TargetRow {
   deletedAt?: string | null
   deletedByName?: string
   deleteReason?: string
+  createdAt?: string | null
+  createdByName?: string | null
+  updatedAt?: string | null
+  updatedByName?: string | null
   gdsBreakdown?: Record<string, TargetGdsMeasure>
 }
 

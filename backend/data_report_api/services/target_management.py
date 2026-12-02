@@ -558,6 +558,9 @@ class TargetManagementService:
                     params.append(like)
                 cursor.execute(
                     f"""SELECT i.*, p.target_scene, p.status AS plan_status, p.period_start, p.period_end,
+                               creator.changed_by_name_snapshot AS created_by_name,
+                               editor.changed_by_name_snapshot AS updated_by_name,
+                               coalesce(editor.changed_at, i.updated_at) AS last_changed_at,
                                m.metric_name, m.unit_code AS metric_unit_code,
                                pr.stat_date, pr.actual_today, pr.actual_cumulative,
                                pr.planned_cumulative_rate, pr.completion_rate, pr.progress_gap_rate,
@@ -565,6 +568,18 @@ class TargetManagementService:
                                pr.profit_per_segment, pr.data_status, pr.data_through_date
                         FROM {self._table('biz_target_plan')} p
                         JOIN {self._table('biz_target_item')} i ON i.plan_id=p.id
+                        LEFT JOIN {self._table('biz_target_change_log')} creator ON creator.id=(
+                            SELECT log.id FROM {self._table('biz_target_change_log')} log
+                            WHERE log.plan_id=i.plan_id AND log.changed_by_user_id=i.created_by
+                              AND log.changed_by_name_snapshot<>''
+                              AND JSON_CONTAINS(log.target_item_ids, CAST(i.id AS CHAR))
+                            ORDER BY log.changed_at, log.id LIMIT 1)
+                        LEFT JOIN {self._table('biz_target_change_log')} editor ON editor.id=(
+                            SELECT log.id FROM {self._table('biz_target_change_log')} log
+                            WHERE log.plan_id=i.plan_id AND log.changed_by_user_id=i.updated_by
+                              AND log.changed_at>=i.updated_at
+                              AND JSON_CONTAINS(log.target_item_ids, CAST(i.id AS CHAR))
+                            ORDER BY log.changed_at DESC, log.id DESC LIMIT 1)
                         LEFT JOIN {self._table('target_metric_definition')} m
                           ON m.metric_code=i.metric_code AND m.metric_version=i.metric_version
                         LEFT JOIN {self._table('ads_target_progress_day')} pr
@@ -1101,6 +1116,10 @@ class TargetManagementService:
                 "yesterday": row["yesterday"], "dataStatus": row["dataStatus"],
             }
             target["target"] += row["target"]
+            if row.get("createdAt") and (not target.get("createdAt") or row["createdAt"] < target["createdAt"]):
+                target.update(createdAt=row["createdAt"], createdByName=row["createdByName"])
+            if row.get("updatedAt") and (not target.get("updatedAt") or row["updatedAt"] > target["updatedAt"]):
+                target.update(updatedAt=row["updatedAt"], updatedByName=row["updatedByName"])
             if row["actual"] is not None:
                 target["actual"] = (target["actual"] or 0) + row["actual"]
                 target["yesterday"] = (target["yesterday"] or 0) + (row["yesterday"] or 0)
@@ -1163,6 +1182,16 @@ class TargetManagementService:
             "deletedAt": _iso(row.get("deleted_at")),
             "deletedByName": str(row.get("deleted_by_name_snapshot") or ""),
             "deleteReason": str(row.get("delete_reason") or ""),
+            **({
+                "createdAt": _iso(row.get("created_at")),
+                "createdByName": row.get("created_by_name") or (
+                    f"账号 ID {row['created_by']}" if row.get("created_by") else None
+                ),
+                "updatedAt": _iso(row.get("last_changed_at")),
+                "updatedByName": row.get("updated_by_name") or (
+                    f"账号 ID {row['updated_by']}" if row.get("updated_by") else None
+                ),
+            } if "last_changed_at" in row else {}),
             "itemIds": {row["gds_code"]: int(row["id"])} if row["gds_code"] else {},
         }
 
