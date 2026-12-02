@@ -631,7 +631,9 @@ class TargetManagementService:
             with connection.cursor(pymysql.cursors.DictCursor) as cursor:
                 configured = self._dashboard_target_rows(cursor, scene, start, end)
                 public_targets = self._public_rows(scene, period, configured)
-                metric_rows = self._dashboard_metric_rows(cursor, scene, start, end)
+                _, previous_date = self._report_dates(start, end)
+                metric_start = min(start, previous_date) if previous_date else start
+                metric_rows = self._dashboard_metric_rows(cursor, scene, metric_start, end)
                 roster = self._dashboard_roster()
 
                 if scene == "PLATFORM":
@@ -689,7 +691,10 @@ class TargetManagementService:
             profits = [float(row["profit"]) for row in rows if row["profit"] is not None]
             losses = [float(row["lossAmount"]) for row in rows if row["lossAmount"] is not None]
             through_dates = [row["dataThroughDate"] for row in rows if row["dataThroughDate"]]
-            etl_updated_times = [row["etl_updated_at"] for row in metric_rows if row.get("etl_updated_at")]
+            etl_updated_times = [
+                row["etl_updated_at"] for row in metric_rows
+                if row["business_date"] >= start and row.get("etl_updated_at")
+            ]
             return {
                 "available": True,
                 "scene": scene,
@@ -891,15 +896,21 @@ class TargetManagementService:
 
     @staticmethod
     def _report_dates(start: date, end: date) -> tuple[date | None, date | None]:
-        anchor = min(end, business_now().date() - timedelta(days=1))
-        if anchor < start:
+        today = business_now().date()
+        if today < start:
             return None, None
-        previous = anchor - timedelta(days=1)
-        return anchor, previous if previous >= start else None
+        anchor = min(end, today - timedelta(days=1))
+        return anchor, anchor - timedelta(days=1)
 
     def _progress_metrics(self, start: date, end: date, metrics: dict[str, list[dict[str, Any]]],
                           base: dict[str, Any]) -> dict[str, Any]:
         report_date, previous_date = self._report_dates(start, end)
+        comparison_metrics = metrics
+        if previous_date is not None and previous_date < start:
+            metrics = {
+                code: period_rows for code, rows in metrics.items()
+                if (period_rows := [row for row in rows if row["business_date"] >= start])
+            }
         segment_code = str(base.get("metricCode") or "ISSUED_AIRLIFT_SEGMENT")
         segments = self._metric_value(metrics, segment_code)
         actual = segments if segments is not None else base.get("actual")
@@ -917,15 +928,15 @@ class TargetManagementService:
         profit = self._metric_value(metrics, "ISSUE_PROFIT")
         if profit is None:
             profit = base.get("profit")
-        yesterday = self._metric_value(metrics, segment_code, on_date=report_date) if report_date else None
-        if yesterday is None and base.get("statDate") == _iso(report_date):
+        yesterday = self._metric_value(comparison_metrics, segment_code, on_date=report_date) if report_date else None
+        if yesterday is None and report_date is not None and base.get("statDate") == _iso(report_date):
             yesterday = base.get("yesterday")
-        day_before = self._metric_value(metrics, segment_code, on_date=previous_date) if previous_date else None
-        yesterday_profit = self._metric_value(metrics, "ISSUE_PROFIT", on_date=report_date) if report_date else None
+        day_before = self._metric_value(comparison_metrics, segment_code, on_date=previous_date) if previous_date else None
+        yesterday_profit = self._metric_value(comparison_metrics, "ISSUE_PROFIT", on_date=report_date) if report_date else None
         profit_segment_code = "POLICY_TOTAL_SEGMENT" if base.get("scene") == "policy" else segment_code
         profit_segments = self._metric_value(metrics, profit_segment_code)
         yesterday_profit_segments = (
-            self._metric_value(metrics, profit_segment_code, on_date=report_date) if report_date else None
+            self._metric_value(comparison_metrics, profit_segment_code, on_date=report_date) if report_date else None
         )
         loss_amount = self._metric_value(metrics, "LOSS_AMOUNT")
         loss_tickets = self._metric_value(metrics, "LOSS_TICKET_COUNT")
@@ -942,7 +953,7 @@ class TargetManagementService:
         if actual is not None and target and (remaining is None or segments is not None):
             remaining = max(target - float(actual), 0.0)
         required_daily = None if segments is not None else base.get("requiredDaily")
-        if required_daily is None and remaining is not None and report_date:
+        if required_daily is None and remaining is not None and report_date is not None and report_date >= start:
             days_left = max((end - report_date).days, 0)
             required_daily = remaining / days_left if days_left else (0.0 if remaining == 0 else None)
         today_required = (
