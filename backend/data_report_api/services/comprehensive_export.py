@@ -28,6 +28,7 @@ from .comprehensive_detail import (
     parse_detail_filters,
 )
 from .data_source import DataSource
+from .supplier_reconciliation_export import AGING_KIND, SUMMARY_KIND, normalize_rows, summary_details, write_workbook
 
 
 LOGGER = logging.getLogger(__name__)
@@ -51,6 +52,8 @@ ADM_OPERATOR_KIND = "adm_operator_excel"
 ADM_ATTACHMENT_KIND = "adm_attachment"
 ADM_IMPORT_TEMPLATE_KIND = "adm_import_template"
 BACKGROUND_EXPORT_KINDS = {
+    SUMMARY_KIND,
+    AGING_KIND,
     PLACEMENT_POLICY_KIND,
     MISSED_ORDERS_KIND,
     HR_MAIL_FILE_KIND,
@@ -66,6 +69,8 @@ BACKGROUND_EXPORT_KINDS = {
     SMART_DETAILS_KIND,
 }
 TASK_LABELS = {
+    SUMMARY_KIND: "财务供应对账汇总",
+    AGING_KIND: "机票账龄明细",
     PLACEMENT_POLICY_KIND: "智能投放政策",
     MISSED_ORDERS_KIND: "漏处理订单",
     HR_MAIL_FILE_KIND: "HR邮件附件",
@@ -110,6 +115,11 @@ def _require_export(user: dict[str, Any]) -> None:
 
 def _require_kind(user: dict[str, Any], kind: str) -> None:
     menu_codes = set(user.get("menu_codes") or user.get("menuCodes") or [])
+    if kind in {SUMMARY_KIND, AGING_KIND}:
+        if not (_is_admin(user) or ("finance.reconciliation" in menu_codes
+                                    and "finance.reconciliation.export" in permission_codes(user))):
+            raise PermissionError("当前账号没有财务供应对账导出权限")
+        return
     if kind == PLACEMENT_POLICY_KIND:
         if not (_is_admin(user) or (
             "smart.placement.policies" in menu_codes
@@ -353,6 +363,8 @@ class ComprehensiveExportStore:
                     "cancel_requested_at=?,message='已取消' WHERE id=?",
                     (now, now, now, task_id),
                 )
+                if row["business_type"] in {SUMMARY_KIND, AGING_KIND}:
+                    connection.execute("UPDATE comprehensive_export_jobs SET filters_json='{}' WHERE id=?", (task_id,))
             elif status == "RUNNING":
                 connection.execute(
                     "UPDATE comprehensive_export_jobs SET status='CANCEL_REQUESTED',updated_at=?,"
@@ -690,6 +702,13 @@ class ComprehensiveExportService:
             output_path.unlink(missing_ok=True)
             LOGGER.exception("Comprehensive export failed; task_id=%s", task_id)
             self.store.fail(task_id, "导出失败，请稍后重试")
+        finally:
+            if task["business_type"] in {SUMMARY_KIND, AGING_KIND}:
+                with self.store.connect() as connection:
+                    connection.execute(
+                        "UPDATE comprehensive_export_jobs SET filters_json='{}' WHERE id=? "
+                        "AND status NOT IN ('QUEUED','RUNNING','CANCEL_REQUESTED')", (task_id,),
+                    )
 
     def create_gds_routes(self, user: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
         from .gds_route_analysis import GdsRouteAnalysisService
@@ -709,7 +728,19 @@ class ComprehensiveExportService:
             raise ValueError("不支持的导出任务类型")
         _require_kind(user, kind)
         payload = {str(key): value for key, value in values.items() if key != "kind" and not str(key).startswith("_adm")}
-        if kind == MISSED_ORDERS_KIND:
+        if kind in {SUMMARY_KIND, AGING_KIND}:
+            from pymysql import MySQLError
+            from .finance_aging import FinanceAging
+
+            try:
+                rows = FinanceAging(self.config).export_rows(payload.get("selected"), summary=kind == SUMMARY_KIND)
+            except (MySQLError, RuntimeError) as error:
+                raise ComprehensiveExportUnavailable("财务对账数据库暂不可用。") from error
+            payload = {"rows": normalize_rows(kind, rows)}
+            if kind == SUMMARY_KIND:
+                fields = ('id', 'date', 'currency')
+                payload['groups'] = [{field: row.get(field) for field in fields} for row in rows]
+        elif kind == MISSED_ORDERS_KIND:
             from .missed_orders import MissedOrdersService, MissedOrdersUnavailable, normalize
             payload = normalize(payload)
             actor = self._missed_export_actor(int(user['id']))
@@ -765,7 +796,8 @@ class ComprehensiveExportService:
         fingerprint = self._fingerprint(_user_id(user), kind, start_date, end_date, payload)
         task = self.store.create(
             user_id=_user_id(user), requested_by=_display_name(user), fingerprint=fingerprint,
-            business=kind, start_date=start_date, end_date=end_date, filters=payload, total_rows=0,
+            business=kind, start_date=start_date, end_date=end_date, filters=payload,
+            total_rows=len(payload["rows"]) if kind in {SUMMARY_KIND, AGING_KIND} else 0,
         )
         if kind in {ADM_OPERATOR_KIND, ADM_ATTACHMENT_KIND, ADM_IMPORT_TEMPLATE_KIND}:
             if task.get("reused"):
@@ -959,6 +991,24 @@ class ComprehensiveExportService:
         exported_rows = 1
         if self.store.cancellation_requested(task_id):
             raise ComprehensiveExportCancelled()
+        if kind in {SUMMARY_KIND, AGING_KIND}:
+            resolver = self.config.get("FINANCE_EXPORT_USER_RESOLVER")
+            actor = resolver(int(task["user_id"])) if callable(resolver) else None
+            if not actor or not actor.get("is_enabled", True):
+                raise PermissionError("财务对账导出账号已停用或不可验证")
+            _require_kind(actor, kind)
+
+            def check_cancel():
+                if self.store.cancellation_requested(task_id):
+                    raise ComprehensiveExportCancelled()
+
+            rows = values["rows"]
+            label = TASK_LABELS[kind]
+            details = summary_details(self.config, values.get('groups', []), check_cancel) if kind == SUMMARY_KIND else None
+            write_workbook(kind, rows, output_path, label, check_cancel, details=details)
+            check_cancel()
+            self.store.finish(task_id, output_path, f"{label}.xlsx", len(rows))
+            return
         if kind == PLACEMENT_POLICY_KIND:
             self._write_placement_policy(task_id, int(task["user_id"]), values, output_path)
             return

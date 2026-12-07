@@ -282,6 +282,50 @@ services:
       - risk_upload_data:/app/var/risk-uploads
     restart: unless-stopped
 
+  finance-reconciliation-worker:
+    profiles: [finance-reconciliation]
+    build:
+      context: ./backend
+      args:
+        DOCKERHUB_MIRROR: ${DOCKERHUB_MIRROR:-docker.io}
+    command: ["python", "-m", "data_report_api.jobs.finance_reconciliation"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
+      FI_MYSQL_HOST: ${FI_MYSQL_HOST:-}
+      FI_MYSQL_PORT: ${FI_MYSQL_PORT:-3306}
+      FI_MYSQL_DATABASE: ${FI_MYSQL_DATABASE:-ibf_prod_db}
+      FI_MYSQL_USER: ${FI_MYSQL_USER:-}
+      FI_MYSQL_PASSWORD: ${FI_MYSQL_PASSWORD:-}
+      FI_MYSQL_CHARSET: ${FI_MYSQL_CHARSET:-utf8mb4}
+      FI_MYSQL_CONNECT_TIMEOUT: ${FI_MYSQL_CONNECT_TIMEOUT:-10}
+      FI_MYSQL_READ_TIMEOUT: ${FI_MYSQL_READ_TIMEOUT:-60}
+      FI_MYSQL_WRITE_TIMEOUT: ${FI_MYSQL_WRITE_TIMEOUT:-60}
+      MYSQL_HOST: ${MYSQL_HOST:-}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-sibebid}
+      MYSQL_USER: ${MYSQL_USER:-}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+      MYSQL_CHARSET: ${MYSQL_CHARSET:-utf8mb4}
+      MYSQL_CONNECT_TIMEOUT: ${MYSQL_CONNECT_TIMEOUT:-10}
+      MYSQL_READ_TIMEOUT: ${MYSQL_READ_TIMEOUT:-60}
+      MYSQL_WRITE_TIMEOUT: ${MYSQL_WRITE_TIMEOUT:-60}
+      MYSQL_POOL_SIZE: ${MYSQL_POOL_SIZE:-12}
+      MYSQL_POOL_MIN_CACHED: ${MYSQL_POOL_MIN_CACHED:-2}
+      MYSQL_TIME_ZONE: ${MYSQL_TIME_ZONE:-+08:00}
+      ERP_MYSQL_HOST: ${ERP_MYSQL_HOST:-}
+      ERP_MYSQL_PORT: ${ERP_MYSQL_PORT:-}
+      ERP_MYSQL_DATABASE: ${ERP_MYSQL_DATABASE:-sibebd}
+      ERP_MYSQL_USER: ${ERP_MYSQL_USER:-}
+      ERP_MYSQL_PASSWORD: ${ERP_MYSQL_PASSWORD:-}
+      ERP_MYSQL_CHARSET: ${ERP_MYSQL_CHARSET:-}
+      ERP_MYSQL_CONNECT_TIMEOUT: ${ERP_MYSQL_CONNECT_TIMEOUT:-}
+      ERP_MYSQL_READ_TIMEOUT: ${ERP_MYSQL_READ_TIMEOUT:-}
+      ERP_MYSQL_WRITE_TIMEOUT: ${ERP_MYSQL_WRITE_TIMEOUT:-}
+      ERP_MYSQL_POOL_SIZE: ${ERP_MYSQL_POOL_SIZE:-}
+      ERP_MYSQL_POOL_MIN_CACHED: ${ERP_MYSQL_POOL_MIN_CACHED:-}
+    restart: unless-stopped
+
   data-workbench-worker:
     profiles: [archived-workbench]
     build:

@@ -114,6 +114,7 @@
 import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  AccountBookOutlined,
   CustomerServiceOutlined,
   DatabaseOutlined,
   HomeOutlined,
@@ -190,6 +191,10 @@ const exportMenuCodes = new Set([
 const canExport = computed(
   () =>
     authStore.canExportPlacementPolicies ||
+    Boolean(authStore.user?.isAdmin || (
+      authStore.user?.menuCodes?.includes('finance.reconciliation') &&
+      authStore.user?.permissions?.includes('finance.reconciliation.export')
+    )) ||
     Boolean(authStore.user?.permissions?.includes('analysis.comprehensive.export')) ||
     Boolean(authStore.user?.menuCodes?.some((code) => exportMenuCodes.has(code))),
 )
@@ -217,6 +222,7 @@ const sidebarIcons = {
   'risk-adm': SafetyCertificateOutlined,
   data: DatabaseOutlined,
   operations: RadarChartOutlined,
+  finance: AccountBookOutlined,
   platform: MonitorOutlined,
 }
 const visibleNodes = computed(() => visibleSidebar(sidebarNodes, authStore.user, authStore.canDeleteAccounts))

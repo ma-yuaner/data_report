@@ -13,6 +13,12 @@ const router = createRouter({
       component: AppLayout,
       redirect: '/home',
       children: [
+        {
+          path: 'finance/supplier-reconciliation',
+          name: 'supplier-reconciliation',
+          component: () => import('@/features/supplier-reconciliation/SupplierReconciliationView.vue'),
+          meta: { title: '财务供应对账', section: '财务分析', menuCode: 'finance.reconciliation' },
+        },
         { path: 'home', name: 'home', component: () => import('@/views/HomeView.vue'), meta: { title: '工作台', section: '企业数据中心' } },
         { path: 'airline-rebates/policies', name: 'airline-rebate-policies', component: () => import('@/features/airline-rebates/AirlineRebateView.vue'), meta: { title: '政策解析', section: '后返管理', menuCode: 'airline_rebates.center' } },
         { path: 'airline-rebates/tasks', name: 'airline-rebate-tasks', component: () => import('@/features/airline-rebates/AirlineRebateView.vue'), meta: { title: '任务管理', section: '后返管理', menuCode: 'airline_rebates.center' } },

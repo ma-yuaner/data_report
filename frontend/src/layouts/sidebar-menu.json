@@ -81,6 +81,9 @@
     ]},
     {"key": "/problems","label": "问题中心","menuCode": "problems"}
   ]},
+  {"key": "finance", "label": "财务分析", "children": [
+    {"key": "/finance/supplier-reconciliation","label": "财务供应对账","menuCode": "finance.reconciliation"}
+  ]},
   {"key": "platform", "label": "平台管理", "children": [
     {"key": "/hr-mail","label": "HR报表邮件","menuCode": "hr.mail","aliases": ["人事报表","人力邮件"]},
     {"key": "system", "label": "系统管理", "children": [

@@ -11,6 +11,7 @@ export type ExportTaskKind = BusinessKey | 'gds_routes'
   | 'smart_trend_daily' | 'smart_trend_monthly' | 'smart_dimensions' | 'smart_details'
   | 'hr_mail_file' | 'smart_missed_orders' | 'smart_placement_policies'
   | 'adm_operator_excel' | 'adm_attachment' | 'adm_import_template'
+  | 'finance_reconciliation_summary' | 'finance_reconciliation_aging'
 
 export interface ComprehensiveExportTask {
   id: string
