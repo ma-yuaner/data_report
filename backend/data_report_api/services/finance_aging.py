@@ -1,5 +1,6 @@
 """Persistent finance ledger and read-only access to saved reconciliation summaries."""
 
+from collections import Counter
 from contextlib import closing
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -234,8 +235,9 @@ class FinanceAging:
             previous = values
         return history[::-1]
 
-    def summaries(self, first, last):
-        if first > last or (last - first).days > 365 or last > business_now().date():
+    def summaries(self, first, last, *, include_live_today=False):
+        today = business_now().date()
+        if first > last or (last - first).days > 365 or last > today:
             raise ValueError('请选择有效的查看日期范围，最多366天。')
         with closing(self.source.connect()) as db, db.cursor(DictCursor) as cursor:
             # An empty group can be audited through the last member's next version.
@@ -269,6 +271,13 @@ class FinanceAging:
                          current_summary.currency_code, current_summary.payment_type, current_summary.company_name
             """, (first, last))
             saved = cursor.fetchall()
+            live_records = ()
+            if include_live_today and last == today:
+                cursor.execute("""
+                    SELECT * FROM finance_aging_record
+                    WHERE record_status=1 AND created_at < %s ORDER BY id DESC
+                """, (today + timedelta(days=1),))
+                live_records = cursor.fetchall()
         rows = [dict(id=int(row['id']), supplier=row['object_key'], name=row['object_name'],
                      type=OBJECT_NAMES[row['object_type']], currency=row['currency_code'], date=str(row['as_of_date']),
                      paymentType=row['payment_type'], entity=row['company_name'],
@@ -281,6 +290,31 @@ class FinanceAging:
                 for row in saved if not row['moved_record_snapshot'] or (
                     group_key(json.loads(row['moved_record_snapshot'])) == group_key(row)
                 )]
+        if live_records:
+            saved_keys = {group_key(row) for row in saved if row['as_of_date'] == today}
+            rows = self.live_summary_rows(live_records, today, saved_keys) + rows
+        return rows
+
+    @staticmethod
+    def live_summary_rows(records, today, saved_keys):
+        active_groups = {group_key(record) for record in records if not record['is_deposit']}
+        supplier_groups = Counter((key[0], key[1]) for key in active_groups)
+        rows = []
+        for group in ledger_groups(records, today, split_dimensions=True):
+            key = (OBJECT_TYPES[group['type']], group['supplier'], group['currency'], group['paymentType'], group['entity'])
+            if key in saved_keys:
+                continue
+            row = {**group, 'id': -group['id'], 'saved': False, 'purchaseStatus': 'NOT_APPLICABLE'}
+            coverage = group['coverageEndDate']
+            if key[0] == 'SUPPLIER' and key[1].startswith('erp-supplier:') and coverage:
+                start = date.fromisoformat(coverage) + timedelta(days=1)
+                end = today - timedelta(days=1)
+                if start > end:
+                    row.update(purchaseStatus='READY', purchaseTotal='0.00', estimatedOriginal=group['balance'])
+                else:
+                    status = 'PENDING' if supplier_groups[key[:2]] == 1 else 'UNALLOCATED'
+                    row.update(purchaseStatus=status, purchaseStartDate=str(start), purchaseEndDate=str(end))
+            rows.append(row)
         return rows
 
     def summary_details(self, summary_id):

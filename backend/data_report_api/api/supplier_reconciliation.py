@@ -93,7 +93,7 @@ def register_routes(api):
             today = business_now().date()
             first = parse_date(request.args.get('start'), '开始日期') or today
             last = parse_date(request.args.get('end'), '结束日期') or today
-            return ok(FinanceAging(current_app.config).summaries(first, last))
+            return ok(FinanceAging(current_app.config).summaries(first, last, include_live_today=True))
         except (pymysql.MySQLError, RuntimeError, ValueError) as error:
             return ledger_error(error)
 

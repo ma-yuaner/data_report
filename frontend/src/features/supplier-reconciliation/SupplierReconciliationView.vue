@@ -21,7 +21,7 @@
 
     <a-card>
       <template #title>
-        <a-checkbox :checked="allSelected" :indeterminate="selectedKeys.length > 0 && !allSelected" :disabled="!visibleRows.length" @update:checked="selectAll">
+        <a-checkbox :checked="allSelected" :indeterminate="selectedKeys.length > 0 && !allSelected" :disabled="!selectableRows.length" @update:checked="selectAll">
           {{ tab === 'summary' ? '对账对象汇总' : '对账对象余额汇总' }}
         </a-checkbox>
       </template>
@@ -37,7 +37,8 @@
         <template #bodyCell="{ column, record }">
           <div v-if="column.key === 'reconciliationObject'" class="object-cell"><span class="object-name" :title="record.name || record.supplier">{{ record.name || record.supplier }}</span><a-tag>{{ record.type }}</a-tag></div>
           <template v-else-if="column.key === 'action'">
-            <a-dropdown v-if="tab === 'summary'" :trigger="['click']">
+            <span v-if="record.saved === false" title="快照生成后可查看明细和导出">实时余额 · 待生成快照</span>
+            <a-dropdown v-else-if="tab === 'summary'" :trigger="['click']">
               <a-button type="link">查看明细 <DownOutlined /></a-button>
               <template #overlay>
                 <a-menu>
@@ -172,7 +173,12 @@
       <fieldset v-if="isPayment" class="editor-section"><legend>实际付款</legend><FormGrid>
         <label><span><span class="required-mark" aria-hidden="true">*</span>实付币种</span><a-select v-model:value="entry.cashCurrency" allow-clear show-search :loading="erpCurrenciesLoading" :options="erpCurrencyOptions" placeholder="输入币种搜索并选择" @focus="loadErpCurrencies" /><small v-if="erpCurrenciesError">{{ erpCurrenciesError }}</small></label>
         <label><span><span class="required-mark" aria-hidden="true">*</span>我司实付金额（正数）</span><a-input v-model:value="entry.cashAmount" inputmode="decimal" /></label>
-        <label><span>付款账户</span><a-input v-model:value="entry.account" /></label>
+        <label><span>付款账户</span><a-select :value="entry.account || undefined" allow-clear show-search
+          :loading="referenceStatus.cards === '正在加载 ERP 名称…'" :options="paymentAccountOptions"
+          placeholder="输入付款账户搜索并选择" @focus="loadReferenceNames('信用卡')"
+          @update:value="entry.account = typeof $event === 'string' ? $event : ''" />
+          <small v-if="referenceStatus.cards">{{ referenceStatus.cards }}</small>
+        </label>
         <label><span>我司承担手续费币种</span><a-select v-model:value="entry.feeCurrency" allow-clear show-search :loading="erpCurrenciesLoading" :options="erpCurrencyOptions" placeholder="输入币种搜索并选择" @focus="loadErpCurrencies" /></label>
         <label><span>我司承担手续费金额</span><a-input v-model:value="entry.feeAmount" inputmode="decimal" /></label>
       </FormGrid></fieldset>
@@ -235,6 +241,7 @@ interface Summary {
   estimatedOriginal?: string | null
   estimatedCny?: string | null
   purchaseStatus?: 'READY' | 'PENDING' | 'NOT_APPLICABLE' | 'UNALLOCATED'
+  saved?: boolean
 }
 interface LedgerResponse { records: AgingRecord[]; groups: Summary[] }
 const ledgerPath = '/v1/finance/reconciliation'
@@ -297,19 +304,21 @@ const visibleRows = computed(() => {
   return source.filter(row => (!suppliers.length || suppliers.includes(row.supplier)) &&
     (!type || row.type === type) && (!currencies.length || currencies.includes(row.currency)) && (tab.value !== 'summary' || ((!start || row.date >= start) && (!end || row.date <= end))))
 })
+const selectableRows = computed(() => visibleRows.value.filter(row => row.saved !== false))
 const rowSelection = computed<NonNullable<TableProps<Summary>['rowSelection']>>(() => ({
   selectedRowKeys: selectedKeys.value,
   hideSelectAll: true,
+  getCheckboxProps: row => ({ disabled: row.saved === false }),
   onChange: keys => { selectedKeys.value = keys.map(Number) },
 }))
-const allSelected = computed(() => visibleRows.value.length > 0 && visibleRows.value.every(row => selectedKeys.value.includes(row.id)))
+const allSelected = computed(() => selectableRows.value.length > 0 && selectableRows.value.every(row => selectedKeys.value.includes(row.id)))
 function selectAll(checked: boolean) {
-  selectedKeys.value = checked ? visibleRows.value.map(row => row.id) : []
+  selectedKeys.value = checked ? selectableRows.value.map(row => row.id) : []
 }
 async function exportSelected() {
   if (!canExport.value || exporting.value) return
   const keys = new Set(selectedKeys.value)
-  const selected = visibleRows.value.filter(row => keys.has(row.id))
+  const selected = selectableRows.value.filter(row => keys.has(row.id))
     .map(({ type, supplier, currency, date }) => ({ type, supplier, currency, date }))
   const summary = tab.value === 'summary'
   if (!selected.length) {
@@ -565,6 +574,11 @@ interface ObjectOption { label: string; value: string; reference?: ObjectReferen
 const referenceKey = (type: ObjectType): ReferenceKey => type === '供应商' ? '供应商' : 'cards'
 const referenceNames = reactive<Partial<Record<ReferenceKey, ObjectReference[]>>>({})
 const referenceStatus = reactive<Partial<Record<ReferenceKey, string>>>({})
+const paymentAccountOptions = computed(() => {
+  const names = new Set((referenceNames.cards ?? []).map(card => card.name))
+  if (entry.account) names.add(entry.account)
+  return [...names].map(name => ({ label: name, value: name }))
+})
 async function loadReferenceNames(type: ObjectType | undefined) {
   if (!type) return
   const key = referenceKey(type)
