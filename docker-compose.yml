@@ -283,7 +283,6 @@ services:
     restart: unless-stopped
 
   finance-reconciliation-worker:
-    profiles: [finance-reconciliation]
     build:
       context: ./backend
       args:
