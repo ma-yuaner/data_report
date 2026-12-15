@@ -212,6 +212,7 @@ import { objectTypes, type AgingRecord } from './model'
 function formatSummaryAmount(value: string | number | null | undefined): string {
   if (value == null || value === '') return '—'
   const raw = String(value)
+  if (/^[+-]?0(?:\.0+)?e[+-]?\d+$/i.test(raw)) return '0.00'
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw)
   if (!match) return raw
   const fraction = (match[3] ?? '').padEnd(3, '0')
