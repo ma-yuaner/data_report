@@ -151,6 +151,19 @@
             <a-table class="wide-detail-table" size="small" :loading="detailLoading" :columns="detailColumns" :data-source="detailData?.rows || []" row-key="recordKey"
               :pagination="detailPagination" :sticky="detailSticky"
               :scroll="{ x: detailTableWidth, y: 'calc(100vh - 390px)' }" @change="changeDetailTable">
+              <template v-if="detailBusiness === 'ancillary' && detailData?.available && detailData.total && detailData.totals && !detailLoading && !detailError" #summary>
+                <a-table-summary fixed="bottom">
+                  <a-table-summary-row>
+                    <a-table-summary-cell v-for="(column, index) in detailColumns" :key="column.key" :index="index">
+                      <strong v-if="index === 0" title="当前筛选条件下的全部明细">合计</strong>
+                      <strong v-else-if="column.key === 'ticketCount'">{{ count(detailData.totals.ticketCount) }}</strong>
+                      <strong v-else-if="column.key === 'estimatedProfit'" :class="{ negative: isNegative(detailData.totals.estimatedProfit) }">
+                        {{ detailData.totals.estimatedProfit == null ? '—' : money(detailData.totals.estimatedProfit) + ' 元' }}
+                      </strong>
+                    </a-table-summary-cell>
+                  </a-table-summary-row>
+                </a-table-summary>
+              </template>
               <template #bodyCell="{ column, record }">
                 <span :class="{ negative: column.valueType === 'money' && isNegative(detailValue(record, column.key)), 'key-value': ['otaOrderNo', 'issueTicketNo', 'changeOrderNo'].includes(column.key) }">
                   {{ formatDetailValue(record, column.key, column.valueType) }}
@@ -670,6 +683,7 @@ onMounted(() => { void load({ ...draft.value }) })
 .detail-scope > div > span, .daily-scope span { display: block; margin-bottom: 5px; color: #98a4b5; font-size: 12px; }
 .detail-scope label { flex: none; display: flex; align-items: center; gap: 8px; color: #64728a; font-size: 12px; }
 .detail-scope :deep(.ant-select.ancillary-types) { width: 180px; }
+.wide-detail-table :deep(.ant-table-summary td) { background: var(--platform-surface-subtle, #f0f6fc); }
 .detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .daily-download-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .detail-scope :deep(.ant-select) { width: 132px; }

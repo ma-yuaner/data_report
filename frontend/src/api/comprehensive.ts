@@ -70,6 +70,7 @@ export interface ComprehensiveDetailData {
   page: number
   pageSize: number
   total: number
+  totals?: { ticketCount: number; estimatedProfit: string | null }
   rows: ComprehensiveDetailRow[]
 }
 export interface ComprehensiveDiagnosisData {

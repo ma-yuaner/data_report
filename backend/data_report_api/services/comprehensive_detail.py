@@ -248,6 +248,7 @@ def build_detail_queries(
     filters: dict[str, list[str | None]],
     page: int,
     page_size: int,
+    include_totals: bool = False,
     segment_profit_order: str | None = None,
 ) -> tuple[str, str, list[str], list[Any]]:
     spec = DETAIL_SPECS[business]
@@ -295,7 +296,10 @@ def build_detail_queries(
             parameters.extend(values)
 
     where_clause = "\n  AND ".join(conditions)
-    count_query = f"SELECT COUNT(1) FROM {table} src WHERE {where_clause}"
+    aggregate = "COUNT(1)"
+    if business == "ancillary" and include_totals:
+        aggregate += ", SUM(src.profit)"
+    count_query = f"SELECT {aggregate} FROM {table} src WHERE {where_clause}"
     offset = (page - 1) * page_size
     select_clause = ",\n       ".join(item.expression for item in spec.columns)
     from_clause = f"FROM {table} src\n"
@@ -400,6 +404,7 @@ class ComprehensiveDetailService:
             filters=parsed_filters,
             page=page,
             page_size=page_size,
+            include_totals=True,
             segment_profit_order=segment_profit_order,
         )
         connection = count_cursor = data_cursor = None
@@ -407,7 +412,13 @@ class ComprehensiveDetailService:
             connection = self.source.connect()
             count_cursor = connection.cursor()
             count_cursor.execute(count_query, count_params)
-            total = int(count_cursor.fetchone()[0] or 0)
+            aggregate_row = count_cursor.fetchone()
+            total = int(aggregate_row[0] or 0)
+            if business == "ancillary":
+                response["totals"] = {
+                    "ticketCount": total,
+                    "estimatedProfit": serialize_value(aggregate_row[1], "money"),
+                }
             data_cursor = connection.cursor()
             data_cursor.execute(data_query, data_params)
             raw_rows = data_cursor.fetchall()
