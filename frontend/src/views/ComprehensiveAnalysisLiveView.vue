@@ -139,7 +139,14 @@
 
           <template v-else>
             <a-alert class="workspace-alert" type="info" show-icon :message="detailData?.source || 'MySQL宽表明细'" description="仅展示源表真实存在的字段；关键信息靠前，业务备注置后。" />
-            <div class="drawer-scope detail-scope"><div><span>业务日期</span><strong>{{ detailDate }}</strong><p>{{ detailScopeText }}</p></div><div class="detail-actions"><label><span>查看宽表</span><a-select v-model:value="detailBusiness" :options="businessOptions" :disabled="detailLoading" @change="changeDetailBusiness" /></label><a-button v-if="canExport" type="primary" :loading="exportCreating" :disabled="detailLoading || !detailData?.available || !detailData.total" @click="requestExport"><DownloadOutlined />导出全部 {{ count(detailData?.total || 0) }} 条</a-button></div></div>
+            <div class="drawer-scope detail-scope"><div><span>业务日期</span><strong>{{ detailDate }}</strong><p>{{ detailScopeText }}</p></div><div class="detail-actions">
+              <label v-if="detailBusiness === 'ancillary'">
+                <span>产品类型</span>
+                <a-select v-model:value="ancillaryTypes" mode="multiple" allow-clear placeholder="全部类型"
+                  :max-tag-count="1" :options="ancillaryOptions" class="ancillary-types"
+                  :disabled="detailLoading" @change="changeAncillaryTypes" />
+              </label>
+              <label><span>查看宽表</span><a-select v-model:value="detailBusiness" :options="businessOptions" :disabled="detailLoading" @change="changeDetailBusiness" /></label><a-button v-if="canExport" type="primary" :loading="exportCreating" :disabled="detailLoading || !detailData?.available || !detailData.total" @click="requestExport"><DownloadOutlined />导出全部 {{ count(detailData?.total || 0) }} 条</a-button></div></div>
             <a-alert v-if="detailError" class="range-error" type="error" :message="detailError" show-icon />
             <a-table class="wide-detail-table" size="small" :loading="detailLoading" :columns="detailColumns" :data-source="detailData?.rows || []" row-key="recordKey"
               :pagination="detailPagination" :sticky="detailSticky"
@@ -492,12 +499,29 @@ function formatDetailValue(record: ComprehensiveDetailRow, key: string, valueTyp
   return String(value)
 }
 type DailyRow = { date: string; businessKey: BusinessKey; label: string }
+const ancillaryTypes = ref<string[]>([])
+const ancillaryOptions = [
+  { value: 'seat', label: '选座' }, { value: 'checkin', label: '值机' },
+  { value: 'baggage', label: '行李' }, { value: 'meal', label: '餐食' },
+]
+function changeAncillaryTypes() {
+  detailPage.value = 1
+  detailData.value = undefined
+  void loadWideDetail()
+}
+function wideDetailScope() {
+  return {
+    ...detailFilterScope.value, preset: 'custom', startDate: detailDate.value, endDate: detailDate.value,
+    ancillaryTypes: detailBusiness.value === 'ancillary' && ancillaryTypes.value.length
+      ? ancillaryTypes.value.join(',') : undefined,
+  }
+}
 async function loadWideDetail() {
   const id = ++detailRequestId
   detailLoading.value = true
   detailError.value = ''
   try {
-    const scope = { ...detailFilterScope.value, preset: 'custom', startDate: detailDate.value, endDate: detailDate.value }
+    const scope = wideDetailScope()
     const profitOrder = detailProfitOrder.value
     const result = await fetchComprehensiveDetails(
       scope, detailBusiness.value, detailPage.value, detailPageSize.value,
@@ -511,6 +535,7 @@ async function loadWideDetail() {
   } finally { if (id === detailRequestId) detailLoading.value = false }
 }
 function openWideDetail(row: DailyRow) {
+  ancillaryTypes.value = []
   detailBusiness.value = row.businessKey
   detailDate.value = row.date
   detailFilterScope.value = { ...drawerFilterScope.value }
@@ -523,6 +548,7 @@ function openWideDetail(row: DailyRow) {
   void loadWideDetail()
 }
 function changeDetailBusiness() {
+  ancillaryTypes.value = []
   detailPage.value = 1
   detailProfitOrder.value = null
   detailData.value = undefined
@@ -544,7 +570,7 @@ const changeDetailTable: NonNullable<TableProps<ComprehensiveDetailRow>['onChang
 async function createDetailExport() {
   exportCreating.value = true
   try {
-    const scope = { ...detailFilterScope.value, preset: 'custom', startDate: detailDate.value, endDate: detailDate.value }
+    const scope = wideDetailScope()
     const task = await exportStore.create(scope, detailBusiness.value)
     message.success(task.reused ? '相同条件的任务正在进行，已打开任务进度' : '导出任务已创建')
   } catch (failure) {
@@ -643,7 +669,8 @@ onMounted(() => { void load({ ...draft.value }) })
 .detail-scope > div { min-width: 0; }
 .detail-scope > div > span, .daily-scope span { display: block; margin-bottom: 5px; color: #98a4b5; font-size: 12px; }
 .detail-scope label { flex: none; display: flex; align-items: center; gap: 8px; color: #64728a; font-size: 12px; }
-.detail-actions { display: flex; align-items: center; gap: 10px; }
+.detail-scope :deep(.ant-select.ancillary-types) { width: 180px; }
+.detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .daily-download-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .detail-scope :deep(.ant-select) { width: 132px; }
 .daily-scope, .detail-scope { padding: 14px 16px; border: 1px solid #e3e9f1; border-radius: 11px; background: #fff; box-shadow: 0 5px 18px rgb(41 61 91 / 4%); }

@@ -70,7 +70,7 @@ def register_routes(api: Blueprint) -> None:
                     start_value=request.args.get("startDate"),
                     end_value=request.args.get("endDate"),
                     business=request.args.get("businessType", ""),
-                    filters={key: request.args.get(key) for key in DIMENSIONS},
+                    filters={key: request.args.get(key) for key in (*DIMENSIONS, "ancillaryTypes")},
                     page_value=request.args.get("page", "1"),
                     page_size_value=request.args.get("pageSize", "50"),
                     segment_profit_order=request.args.get("segmentProfitOrder"),

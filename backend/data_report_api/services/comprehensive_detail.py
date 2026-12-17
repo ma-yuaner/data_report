@@ -55,6 +55,14 @@ ISSUE_SEGMENT_PROFIT = (
 )
 
 
+ANCILLARY_GROUPS = {
+    "seat": ("精准选座", "偏好选座", "选座"),
+    "checkin": ("值机",),
+    "baggage": ("托运行李", "手提行李", "行李"),
+    "meal": ("餐食",),
+}
+
+
 DETAIL_SPECS = {
     "issue": DetailSpec(
         table="bi_order_issue_year",
@@ -168,6 +176,7 @@ DETAIL_SPECS = {
         columns=(
             column("businessDate", "业务日期", "DATE(src.create_time)", "date", 115, raw=True),
             column("entryDate", "进单日期", "create_time", "datetime", 175),
+            column("productType", "产品类型", "NULLIF(TRIM(src.product_type_desc), '')", width=120, raw=True),
             column("otaOrderNo", "OTA订单号", "ota_order_no", width=150),
             column("otaName", "OTA平台名称", "ota_cname", width=125),
             column("siteName", "站点名称", "ota_site_cname", width=150),
@@ -192,6 +201,14 @@ BUSINESS_LABELS = {
 
 def parse_detail_filters(filters: dict[str, str | None]) -> dict[str, list[str | None]]:
     result: dict[str, list[str | None]] = {}
+    groups = filters.get("ancillaryTypes")
+    if groups is not None:
+        if not isinstance(groups, str) or len(groups) > 60:
+            raise ValueError("增值产品类型不合法")
+        selected = groups.split(",")
+        if any(group not in ANCILLARY_GROUPS for group in selected):
+            raise ValueError("增值产品类型不合法")
+        result["ancillaryTypes"] = sorted(set(selected))
     for key, fields in DIMENSIONS.items():
         token = filters.get(key)
         if not token:
@@ -239,6 +256,14 @@ def build_detail_queries(
     parameters: list[str] = [start_date, next_date]
     if spec.base_condition:
         conditions.append(spec.base_condition)
+
+    if groups := filters.get("ancillaryTypes"):
+        if business != "ancillary":
+            raise ValueError("增值产品类型仅适用于增值明细")
+        names = [name for group in groups if group for name in ANCILLARY_GROUPS[group]]
+        placeholders = ", ".join("%s" for _ in names)
+        conditions.append(f"TRIM(src.product_type_desc) IN ({placeholders})")
+        parameters.extend(names)
 
     mappings = {
         "platform": spec.platform_filters,

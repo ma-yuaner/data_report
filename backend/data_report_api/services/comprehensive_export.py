@@ -552,7 +552,7 @@ class ComprehensiveExportService:
         first, last = parse_analysis_period(values.get("startDate"), values.get("endDate"))
         if (last - first).days > 30:
             raise ValueError("宽表导出单次最多31天")
-        filters = parse_detail_filters({key: values.get(key) for key in DIMENSIONS})
+        filters = parse_detail_filters({key: values.get(key) for key in (*DIMENSIONS, "ancillaryTypes")})
         return business, first, last, filters
 
     def _count(self, business: str, first: date, last: date,
